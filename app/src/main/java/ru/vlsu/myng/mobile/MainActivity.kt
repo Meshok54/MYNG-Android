@@ -1,27 +1,331 @@
 package ru.vlsu.myng.mobile
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Bundle
+import android.util.Base64
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.Locale
+
+private val colors = darkColorScheme(
+    primary = Color(0xFFB4F38F),
+    onPrimary = Color(0xFF143109),
+    background = Color(0xFF101716),
+    surface = Color(0xFF131D1A),
+    surfaceVariant = Color(0xFF25332E),
+    onSurface = Color(0xFFF0F5EF),
+)
+private val genres = linkedMapOf(
+    "" to "Все жанры", "action" to "Экшен", "adventure" to "Приключения", "rpg" to "Ролевые",
+    "simulation" to "Симуляторы", "strategy" to "Стратегии", "sports" to "Спорт",
+    "puzzle" to "Головоломки", "horror" to "Хоррор", "platformer" to "Платформеры",
+    "sandbox" to "Песочницы", "visual_novel" to "Визуальные новеллы", "roguelike" to "Рогалики",
+)
+private val sorts = linkedMapOf(
+    "newest" to "Сначала новые", "oldest" to "Сначала старые",
+    "rating_high" to "Высокий рейтинг", "rating_low" to "Низкий рейтинг", "popular" to "По просмотрам",
+)
+private val ratings = linkedMapOf("" to "Любой рейтинг", "1" to "1 и выше", "2" to "2 и выше",
+    "3" to "3 и выше", "4" to "4 и выше", "5" to "Только 5")
 
 class MainActivity : ComponentActivity() {
+    private val catalog by viewModels<CatalogViewModel>()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         setContent {
-            MaterialTheme {
-                Surface {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("MYNG")
-                    }
+            MaterialTheme(colorScheme = colors) {
+                val state by catalog.state.collectAsStateWithLifecycle()
+                val screens = rememberSaveableStateHolder()
+                screens.SaveableStateProvider("catalog") {
+                    MyngScreen(state, catalog)
                 }
             }
         }
     }
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MyngScreen(
+    state: CatalogState,
+    catalog: CatalogViewModel,
+) {
+    val selectedId = state.selectedId
+    BackHandler(enabled = selectedId != null, onBack = catalog::closeGame)
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            TopAppBar(
+                title = { Text(if (selectedId == null) "MYNG" else "Карточка игры", fontWeight = FontWeight.Bold) },
+                navigationIcon = {
+                    if (selectedId != null) TextButton(onClick = catalog::closeGame) { Text("‹ Каталог") }
+                },
+            )
+        },
+    ) { insets ->
+        Box(Modifier.fillMaxSize().padding(insets)) {
+            when {
+                selectedId == null -> CatalogScreen(state, catalog)
+                state.selected != null -> GameScreen(state.selected)
+                state.detailError != null -> StatusPanel(state.detailError) { catalog.openGame(selectedId) }
+                else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CatalogScreen(state: CatalogState, catalog: CatalogViewModel) {
+    var search by rememberSaveable { mutableStateOf(state.filters.search) }
+    var showFilters by rememberSaveable { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
+    val submit = {
+        focus.clearFocus()
+        catalog.applyFilters(state.filters.copy(search = search))
+    }
+    Column(Modifier.fillMaxSize()) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+            Text("Каталог игр", style = MaterialTheme.typography.headlineMedium)
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = search,
+                onValueChange = { search = it },
+                label = { Text("Название, описание или автор") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { submit() }),
+            )
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = submit) { Text("Найти") }
+                OutlinedButton(onClick = { focus.clearFocus(); showFilters = true }) { Text("Фильтры") }
+                if (!state.loading && state.error == null) {
+                    Text("Игр: ${state.total}", modifier = Modifier.align(Alignment.CenterVertically))
+                }
+            }
+        }
+        if (state.loading && state.items.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        } else if (state.error == null && state.items.isEmpty()) {
+            StatusPanel("Игры по этим параметрам не найдены.")
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                items(state.items, key = Game::id) { game ->
+                    GameCard(game) { catalog.openGame(game.id) }
+                }
+                item {
+                    when {
+                        state.error != null -> StatusPanel(state.error, catalog::retryCatalog)
+                        state.loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                        state.page + 1 < state.totalPages ->
+                            OutlinedButton(onClick = catalog::loadMore, modifier = Modifier.fillMaxWidth()) {
+                                Text("Показать ещё")
+                            }
+                    }
+                }
+            }
+        }
+    }
+    if (showFilters) {
+        FiltersDialog(state.filters, onDismiss = { showFilters = false }) {
+            showFilters = false
+            catalog.applyFilters(it.copy(search = search))
+        }
+    }
+}
+
+@Composable
+private fun GameCard(game: Game, open: () -> Unit) {
+    Card(onClick = open, modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Cover(game, Modifier.size(92.dp, 80.dp))
+            Column(Modifier.weight(1f)) {
+                Text(game.name, style = MaterialTheme.typography.titleLarge, maxLines = 2,
+                    overflow = TextOverflow.Ellipsis)
+                val attribution = listOf(game.developer, genres[game.genre].orEmpty()).filter(String::isNotBlank)
+                if (attribution.isNotEmpty()) Text(attribution.joinToString(" · "), maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
+                Text(ratingLabel(game), color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.labelLarge)
+            }
+        }
+    }
+}
+
+@Composable
+private fun FiltersDialog(current: Filters, onDismiss: () -> Unit, onApply: (Filters) -> Unit) {
+    var genre by rememberSaveable { mutableStateOf(current.genre) }
+    var tags by rememberSaveable { mutableStateOf(current.tags) }
+    var developer by rememberSaveable { mutableStateOf(current.developerId) }
+    var rating by rememberSaveable { mutableStateOf(current.minRating) }
+    var sort by rememberSaveable { mutableStateOf(current.sort) }
+    val validDeveloper = developer.isBlank() || (developer.toIntOrNull() ?: 0) > 0
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Фильтры каталога") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Choice("Жанр", genre, genres) { genre = it }
+                OutlinedTextField(tags, { tags = it }, label = { Text("Теги через запятую") },
+                    singleLine = true)
+                OutlinedTextField(
+                    value = developer,
+                    onValueChange = { developer = it },
+                    label = { Text("ID разработчика") },
+                    singleLine = true,
+                    isError = !validDeveloper,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                )
+                Choice("Рейтинг", rating, ratings) { rating = it }
+                Choice("Сортировка", sort, sorts) { sort = it }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = validDeveloper,
+                onClick = { onApply(current.copy(genre = genre, tags = tags, developerId = developer.trim(),
+                    minRating = rating, sort = sort)) },
+            ) { Text("Применить") }
+        },
+        dismissButton = { TextButton(onClick = { onApply(Filters()) }) { Text("Сбросить фильтры") } },
+    )
+}
+
+@Composable
+private fun Choice(label: String, value: String, options: Map<String, String>, select: (String) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        OutlinedButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth()) {
+            Text("$label: ${options[value].orEmpty()}")
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            options.forEach { (key, title) ->
+                DropdownMenuItem(text = { Text(title) }, onClick = { select(key); expanded = false })
+            }
+        }
+    }
+}
+
+@Composable
+private fun GameScreen(game: Game) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            Cover(game, Modifier.fillMaxWidth().aspectRatio(2f))
+            Spacer(Modifier.height(12.dp))
+            Text(game.name, style = MaterialTheme.typography.headlineMedium)
+            if (game.developer.isNotBlank()) Text("Автор: ${game.developer}")
+            if (game.genre in genres && game.genre.isNotBlank()) Text(genres.getValue(game.genre))
+            game.releaseDate?.let { Text("Публикация: ${it.take(10)}") }
+            Text(ratingLabel(game), color = MaterialTheme.colorScheme.primary)
+            Text("Просмотры: ${game.views} · Запуски: ${game.launches}")
+            if (game.tags.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                Text(game.tags.joinToString(" · "), color = MaterialTheme.colorScheme.primary)
+            }
+            if (game.description.isNotBlank()) {
+                Spacer(Modifier.height(16.dp))
+                Text("Об игре", style = MaterialTheme.typography.titleLarge)
+                Text(game.description)
+            }
+        }
+        item { Text("Последние отзывы", style = MaterialTheme.typography.titleLarge) }
+        if (game.reviews.isEmpty()) item { Text("Отзывов пока нет.") }
+        items(game.reviews) { review ->
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp)) {
+                    Text("${review.author} · ${review.rating}/5", fontWeight = FontWeight.SemiBold)
+                    if (review.text.isNotBlank()) Text(review.text)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Cover(game: Game, modifier: Modifier) {
+    val bitmap by produceState<Bitmap?>(initialValue = null, key1 = game.cover) {
+        value = withContext(Dispatchers.Default) {
+            val encoded = game.cover ?: return@withContext null
+            try {
+                val bytes = Base64.decode(encoded.substringAfter(','), Base64.DEFAULT)
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                var sample = 1
+                while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 1200) sample *= 2
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size,
+                    BitmapFactory.Options().apply { inSampleSize = sample })
+            } catch (_: IllegalArgumentException) {
+                null
+            }
+        }
+    }
+
+    Box(modifier.background(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.shapes.medium),
+        contentAlignment = Alignment.Center) {
+        val image = bitmap
+        if (image != null) {
+            Image(image.asImageBitmap(), contentDescription = "Обложка игры ${game.name}",
+                modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+        } else {
+            Text(game.name.take(1), style = MaterialTheme.typography.headlineLarge,
+                color = MaterialTheme.colorScheme.primary)
+        }
+    }
+}
+
+@Composable
+private fun StatusPanel(text: String, retry: (() -> Unit)? = null) {
+    Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(text)
+        if (retry != null) TextButton(onClick = retry) { Text("Повторить") }
+    }
+}
+
+private fun ratingLabel(game: Game): String =
+    if (game.reviewsCount == 0) "Нет оценок"
+    else "${String.format(Locale.getDefault(), "%.1f", game.rating)}/5 · ${game.reviewsCount} отз."
