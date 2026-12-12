@@ -55,6 +55,15 @@ internal class ProfileApi(private val auth: AuthViewModel) {
             api.requestBytes(path, token, "POST", "multipart/form-data; boundary=$boundary", body).profile()
         }
 
+    suspend fun developerApplicationPending(): Boolean =
+        request("$path/developer-application").getBoolean("pending")
+
+    suspend fun submitDeveloperApplication(githubUsername: String, text: String) {
+        request("$path/developer-application", "POST", JSONObject()
+            .put("githubUsername", githubUsername.trim())
+            .put("text", text.trim()))
+    }
+
     suspend fun reviews(): List<OwnReview> {
         val items = request("$path/reviews").getJSONArray("items")
         return List(items.length()) { index ->

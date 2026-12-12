@@ -62,6 +62,7 @@ import kotlinx.coroutines.withContext
 
 private enum class ProfilePage(val title: String) {
     Home("Профиль"), Edit("Редактирование профиля"), Reviews("Мои отзывы"), News("Уведомления"),
+    DeveloperApplication("Заявка на роль разработчика"),
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -135,6 +136,12 @@ internal fun ProfileScreen(
                     OutlinedButton(onClick = { page = ProfilePage.News }, modifier = Modifier.fillMaxWidth()) {
                         Text("Уведомления")
                     }
+                    if (profile?.role == "user") {
+                        OutlinedButton(onClick = { page = ProfilePage.DeveloperApplication },
+                            modifier = Modifier.fillMaxWidth()) {
+                            Text("Стать разработчиком")
+                        }
+                    }
                     TextButton(onClick = onSignOut) { Text("Выйти из аккаунта") }
                 }
                 ProfilePage.Edit -> if (profile != null) EditProfile(api, profile) {
@@ -143,7 +150,78 @@ internal fun ProfileScreen(
                 }
                 ProfilePage.Reviews -> ReviewsPanel(api, onOpenGame)
                 ProfilePage.News -> NotificationsPanel(api)
+                ProfilePage.DeveloperApplication -> if (profile?.role == "user") DeveloperApplicationPanel(api)
             }
+        }
+    }
+}
+
+@Composable
+private fun DeveloperApplicationPanel(api: ProfileApi) {
+    var githubUsername by rememberSaveable { mutableStateOf("") }
+    var text by rememberSaveable { mutableStateOf("") }
+    var pending by remember { mutableStateOf<Boolean?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    var sending by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var retry by remember { mutableIntStateOf(0) }
+    val scope = rememberCoroutineScope()
+    val focus = LocalFocusManager.current
+
+    LaunchedEffect(retry) {
+        loading = true
+        error = null
+        try {
+            pending = api.developerApplicationPending()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            error = profileError(failure)
+        } finally {
+            loading = false
+        }
+    }
+
+    Column(
+        Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (loading || sending) LinearProgressIndicator(Modifier.fillMaxWidth())
+        when (pending) {
+            true -> {
+                Text("Заявка на рассмотрении", style = MaterialTheme.typography.titleLarge)
+                Text("Решение появится в разделе «Уведомления».")
+            }
+            false -> {
+                OutlinedTextField(githubUsername, { githubUsername = it }, Modifier.fillMaxWidth(),
+                    label = { Text("Имя пользователя GitHub") }, singleLine = true, enabled = !sending)
+                OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(),
+                    label = { Text("Расскажите о себе как о разработчике") }, minLines = 4, enabled = !sending)
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                Button(
+                    enabled = !sending && githubUsername.isNotBlank() && text.isNotBlank(),
+                    onClick = {
+                        focus.clearFocus()
+                        sending = true
+                        error = null
+                        scope.launch {
+                            try {
+                                api.submitDeveloperApplication(githubUsername, text)
+                                pending = true
+                                githubUsername = ""
+                                text = ""
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (failure: Exception) {
+                                error = profileError(failure)
+                            } finally {
+                                sending = false
+                            }
+                        }
+                    },
+                ) { Text("Отправить заявку") }
+            }
+            null -> error?.let { ProfileProblem(it) { retry++ } }
         }
     }
 }
