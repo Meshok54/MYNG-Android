@@ -234,6 +234,7 @@ private fun EditProfile(api: ProfileApi, profile: ProfileDetails, onSaved: (Prof
     var username by rememberSaveable { mutableStateOf(profile.username) }
     var about by rememberSaveable { mutableStateOf(profile.about) }
     var avatar by remember { mutableStateOf<ByteArray?>(null) }
+    var cropSource by remember { mutableStateOf<Bitmap?>(null) }
     var loadingPhoto by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -243,7 +244,7 @@ private fun EditProfile(api: ProfileApi, profile: ProfileDetails, onSaved: (Prof
             error = null
             scope.launch {
                 try {
-                    avatar = withContext(Dispatchers.IO) {
+                    cropSource = withContext(Dispatchers.IO) {
                         val input = context.contentResolver.openInputStream(uri)
                             ?: error("Не удалось открыть выбранное фото.")
                         input.use { stream ->
@@ -255,9 +256,7 @@ private fun EditProfile(api: ProfileApi, profile: ProfileDetails, onSaved: (Prof
                                 result.write(chunk, 0, size)
                                 size = stream.read(chunk)
                             }
-                            result.toByteArray().also { bytes ->
-                                require(decodeAvatar(bytes) != null) { "Выберите растровое изображение." }
-                            }
+                            decodeCropPhoto(result.toByteArray())
                         }
                     }
                 } catch (cancelled: CancellationException) {
@@ -308,6 +307,23 @@ private fun EditProfile(api: ProfileApi, profile: ProfileDetails, onSaved: (Prof
                 }
             },
         ) { Text("Сохранить профиль") }
+    }
+    cropSource?.let { photo ->
+        AvatarCropDialog(photo, onCancel = { cropSource = null }) { area ->
+            loadingPhoto = true
+            cropSource = null
+            scope.launch {
+                try {
+                    avatar = withContext(Dispatchers.Default) { cropAvatar(photo, area) }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    error = "Не удалось обрезать фото."
+                } finally {
+                    loadingPhoto = false
+                }
+            }
+        }
     }
 }
 
