@@ -74,19 +74,35 @@ class MainActivity : ComponentActivity() {
                 val state by catalog.state.collectAsStateWithLifecycle()
                 val authState by auth.state.collectAsStateWithLifecycle()
                 val account = authState.account
+                val collections = remember { CollectionsApi(auth) }
+                var showCollections by rememberSaveable { mutableStateOf(false) }
+                LaunchedEffect(account, authState.loading) {
+                    if (account == null && !authState.loading) showCollections = false
+                }
                 var showDocumentation by rememberSaveable { mutableStateOf(false) }
                 var showProfile by rememberSaveable { mutableStateOf(false) }
                 val screens = rememberSaveableStateHolder()
                 if (showDocumentation) {
                     DocumentationScreen(documentation) { showDocumentation = false }
+                } else if (showCollections && account != null) {
+                    CollectionsScreen(
+                        collections,
+                        onClose = { showCollections = false },
+                        onOpenGame = { id ->
+                            showCollections = false
+                            showProfile = false
+                            catalog.openGame(id)
+                        },
+                    )
                 } else if (showProfile && account != null) {
-                    BasicProfile(account, { showProfile = false }, auth::signOut)
+                    BasicProfile(account, { showProfile = false }, auth::signOut,
+                        onOpenCollections = { showCollections = true })
                 } else if (showProfile) {
                     AuthScreen(auth) { showProfile = false }
                 } else {
                     screens.SaveableStateProvider("catalog") {
                         MyngScreen(
-                            state, catalog,
+                            state, catalog, collections, account != null,
                             onOpenDocumentation = { showDocumentation = true },
                             onOpenProfile = { showProfile = true },
                         )
@@ -102,13 +118,19 @@ class MainActivity : ComponentActivity() {
 private fun MyngScreen(
     state: CatalogState,
     catalog: CatalogViewModel,
+    collections: CollectionsApi,
+    signedIn: Boolean,
     onOpenDocumentation: () -> Unit,
     onOpenProfile: () -> Unit,
 ) {
     val selectedId = state.selectedId
+    var addingToCollection by rememberSaveable(selectedId) { mutableStateOf(false) }
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
     BackHandler(enabled = selectedId != null, onBack = catalog::closeGame)
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
                 title = { Text(if (selectedId == null) "MYNG" else "Карточка игры", fontWeight = FontWeight.Bold) },
@@ -127,12 +149,32 @@ private fun MyngScreen(
         Box(Modifier.fillMaxSize().padding(insets)) {
             when {
                 selectedId == null -> CatalogScreen(state, catalog)
-                state.selected != null -> GameScreen(state.selected)
+                state.selected != null -> GameScreen(state.selected) { addingToCollection = true }
                 state.detailError != null -> StatusPanel(state.detailError) { catalog.openGame(selectedId) }
                 else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
                 }
             }
+        }
+    }
+    if (addingToCollection && selectedId != null) {
+        if (signedIn) {
+            AddGameToCollectionDialog(collections, selectedId, onClose = { addingToCollection = false }) {
+                addingToCollection = false
+                scope.launch { snackbar.showSnackbar("Добавлено в «" + it + "»") }
+            }
+        } else {
+            AlertDialog(
+                onDismissRequest = { addingToCollection = false },
+                title = { Text("Вход в аккаунт") },
+                text = { Text("Войдите, чтобы добавить игру в свою коллекцию.") },
+                confirmButton = {
+                    TextButton(onClick = { addingToCollection = false; onOpenProfile() }) { Text("Войти") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { addingToCollection = false }) { Text("Отмена") }
+                },
+            )
         }
     }
 }
@@ -274,7 +316,7 @@ private fun Choice(label: String, value: String, options: Map<String, String>, s
 }
 
 @Composable
-private fun GameScreen(game: Game) {
+private fun GameScreen(game: Game, onAddToCollection: () -> Unit) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -284,6 +326,7 @@ private fun GameScreen(game: Game) {
             Cover(game, Modifier.fillMaxWidth().aspectRatio(2f))
             Spacer(Modifier.height(12.dp))
             Text(game.name, style = MaterialTheme.typography.headlineMedium)
+            OutlinedButton(onClick = onAddToCollection) { Text("В коллекцию") }
             if (game.developer.isNotBlank()) Text("Автор: ${game.developer}")
             if (game.genre in genres && game.genre.isNotBlank()) Text(genres.getValue(game.genre))
             game.releaseDate?.let { Text("Публикация: ${it.take(10)}") }
