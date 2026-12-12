@@ -45,7 +45,7 @@ internal class ApiClient(private val baseUrl: String = BuildConfig.API_URL) {
                         connection.errorStream?.bufferedReader(Charsets.UTF_8)?.use { JSONObject(it.readText()) }
                     }.getOrNull()
                     val fields = error?.optJSONObject("errors")
-                    val field = listOf("username", "email", "password", "confirmPassword", "name")
+                    val field = listOf("username", "email", "login", "password", "confirmPassword", "name")
                         .firstNotNullOfOrNull { key -> fields?.optString(key)?.takeIf(String::isNotBlank) }
                     throw ApiError(status, field ?: error?.optString("message")?.takeIf(String::isNotBlank))
                 }

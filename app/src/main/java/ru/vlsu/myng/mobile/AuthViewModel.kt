@@ -66,9 +66,9 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
         current.value = AuthState(loading = false, registeredEmail = email.trim())
     }
 
-    fun login(email: String, password: String) = submit {
+    fun login(login: String, password: String) = submit {
         val tokenResponse = api.request("api/v1/auth/login", JSONObject()
-            .put("email", email.trim()).put("password", password))
+            .put("login", login.trim()).put("password", password))
         val session = StoredSession(tokenResponse.getString("accessToken"),
             System.currentTimeMillis() + tokenResponse.getLong("expiresIn") * 1_000)
         val profile = account(session.token)

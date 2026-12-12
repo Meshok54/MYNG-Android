@@ -74,8 +74,9 @@ internal fun AuthScreen(viewModel: AuthViewModel, onClose: () -> Unit) {
                         label = { Text("Имя пользователя") }, singleLine = true, enabled = !state.loading)
                 }
                 OutlinedTextField(email, { email = it }, Modifier.fillMaxWidth(),
-                    label = { Text("Электронная почта") }, singleLine = true, enabled = !state.loading,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
+                    label = { Text(if (registering) "Электронная почта" else "Ник или электронная почта") },
+                    singleLine = true, enabled = !state.loading,
+                    keyboardOptions = KeyboardOptions(keyboardType = if (registering) KeyboardType.Email else KeyboardType.Text))
                 PasswordField(password, { password = it }, "Пароль", !state.loading,
                     if (registering) "От 8 символов" else null)
                 if (registering) {
