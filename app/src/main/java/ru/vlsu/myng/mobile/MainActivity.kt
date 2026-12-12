@@ -63,6 +63,7 @@ private val ratings = linkedMapOf("" to "Любой рейтинг", "1" to "1 �
 
 class MainActivity : ComponentActivity() {
     private val catalog by viewModels<CatalogViewModel>()
+    private val documentation by viewModels<DocsViewModel>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -70,9 +71,17 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme(colorScheme = colors) {
                 val state by catalog.state.collectAsStateWithLifecycle()
+                var showDocumentation by rememberSaveable { mutableStateOf(false) }
                 val screens = rememberSaveableStateHolder()
-                screens.SaveableStateProvider("catalog") {
-                    MyngScreen(state, catalog)
+                if (showDocumentation) {
+                    DocumentationScreen(documentation) { showDocumentation = false }
+                } else {
+                    screens.SaveableStateProvider("catalog") {
+                        MyngScreen(
+                            state, catalog,
+                            onOpenDocumentation = { showDocumentation = true },
+                        )
+                    }
                 }
             }
         }
@@ -84,6 +93,7 @@ class MainActivity : ComponentActivity() {
 private fun MyngScreen(
     state: CatalogState,
     catalog: CatalogViewModel,
+    onOpenDocumentation: () -> Unit,
 ) {
     val selectedId = state.selectedId
     BackHandler(enabled = selectedId != null, onBack = catalog::closeGame)
@@ -92,6 +102,11 @@ private fun MyngScreen(
         topBar = {
             TopAppBar(
                 title = { Text(if (selectedId == null) "MYNG" else "Карточка игры", fontWeight = FontWeight.Bold) },
+                actions = {
+                    if (selectedId == null) {
+                        TextButton(onClick = onOpenDocumentation) { Text("Документация") }
+                    }
+                },
                 navigationIcon = {
                     if (selectedId != null) TextButton(onClick = catalog::closeGame) { Text("‹ Каталог") }
                 },
