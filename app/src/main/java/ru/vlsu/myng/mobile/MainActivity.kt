@@ -73,18 +73,18 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(colorScheme = colors) {
                 val state by catalog.state.collectAsStateWithLifecycle()
                 val authState by auth.state.collectAsStateWithLifecycle()
-                val account = authState.account
                 val collections = remember { CollectionsApi(auth) }
+                val profileApi = remember { ProfileApi(auth) }
                 var showCollections by rememberSaveable { mutableStateOf(false) }
-                LaunchedEffect(account, authState.loading) {
-                    if (account == null && !authState.loading) showCollections = false
+                LaunchedEffect(authState.account, authState.loading) {
+                    if (authState.account == null && !authState.loading) showCollections = false
                 }
                 var showDocumentation by rememberSaveable { mutableStateOf(false) }
                 var showProfile by rememberSaveable { mutableStateOf(false) }
                 val screens = rememberSaveableStateHolder()
                 if (showDocumentation) {
                     DocumentationScreen(documentation) { showDocumentation = false }
-                } else if (showCollections && account != null) {
+                } else if (showCollections && authState.account != null) {
                     CollectionsScreen(
                         collections,
                         onClose = { showCollections = false },
@@ -94,15 +94,23 @@ class MainActivity : ComponentActivity() {
                             catalog.openGame(id)
                         },
                     )
-                } else if (showProfile && account != null) {
-                    BasicProfile(account, { showProfile = false }, auth::signOut,
-                        onOpenCollections = { showCollections = true })
+                } else if (showProfile && authState.account != null) {
+                    ProfileScreen(
+                        profileApi,
+                        onClose = { showProfile = false },
+                        onOpenCollections = { showCollections = true },
+                        onOpenGame = { id ->
+                            showProfile = false
+                            catalog.openGame(id)
+                        },
+                        onSignOut = auth::signOut,
+                    )
                 } else if (showProfile) {
                     AuthScreen(auth) { showProfile = false }
                 } else {
                     screens.SaveableStateProvider("catalog") {
                         MyngScreen(
-                            state, catalog, collections, account != null,
+                            state, catalog, collections, authState.account != null,
                             onOpenDocumentation = { showDocumentation = true },
                             onOpenProfile = { showProfile = true },
                         )
@@ -398,24 +406,3 @@ private fun StatusPanel(text: String, retry: (() -> Unit)? = null) {
 private fun ratingLabel(game: Game): String =
     if (game.reviewsCount == 0) "Нет оценок"
     else "${String.format(Locale.getDefault(), "%.1f", game.rating)}/5 · ${game.reviewsCount} отз."
-
-@Composable
-private fun BasicProfile(
-    account: MyngAccount,
-    onClose: () -> Unit,
-    onSignOut: () -> Unit,
-    onOpenCollections: (() -> Unit)? = null,
-) {
-    Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        TextButton(onClick = onClose) { Text("‹ Каталог") }
-        Text("Профиль", style = MaterialTheme.typography.headlineMedium)
-        Text(account.username)
-        Text(account.email)
-        Text(account.role)
-        if (onOpenCollections != null) {
-            OutlinedButton(onClick = onOpenCollections) { Text("Мои коллекции") }
-        }
-        TextButton(onClick = onSignOut) { Text("Выйти из аккаунта") }
-    }
-}

@@ -1,0 +1,92 @@
+package ru.vlsu.myng.mobile
+
+import java.io.ByteArrayOutputStream
+import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+
+internal data class ProfileDetails(
+    val username: String,
+    val email: String,
+    val role: String,
+    val about: String,
+    val avatar: String?,
+)
+
+internal data class OwnReview(
+    val id: Int,
+    val gameId: Int,
+    val gameName: String,
+    val rating: Int,
+    val text: String,
+    val createdAt: String?,
+    val hidden: Boolean,
+)
+
+internal data class ProfileNotification(val id: Int, val type: String?, val text: String, val createdAt: String?)
+
+internal class ProfileApi(private val auth: AuthViewModel) {
+
+    private val api = ApiClient()
+    private val path = "api/v1/profile"
+
+    suspend fun profile(): ProfileDetails = request(path).profile()
+
+    suspend fun update(username: String, about: String, avatar: ByteArray?): ProfileDetails =
+        auth.withSession { token ->
+            val boundary = UUID.randomUUID().toString()
+            val body = withContext(Dispatchers.IO) {
+                val out = ByteArrayOutputStream()
+                fun write(text: String) = out.write(text.toByteArray(Charsets.UTF_8))
+                for ((name, value) in listOf("username" to username.trim(), "about" to about.trim())) {
+                    write("--$boundary\r\nContent-Disposition: form-data; name=\"$name\"\r\n")
+                    write("Content-Type: text/plain; charset=UTF-8\r\n\r\n$value\r\n")
+                }
+                if (avatar != null) {
+                    write("--$boundary\r\nContent-Disposition: form-data; name=\"avatar\"; filename=\"avatar\"\r\n")
+                    write("Content-Type: application/octet-stream\r\n\r\n")
+                    out.write(avatar)
+                    write("\r\n")
+                }
+                write("--$boundary--\r\n")
+                out.toByteArray()
+            }
+            api.requestBytes(path, token, "POST", "multipart/form-data; boundary=$boundary", body).profile()
+        }
+
+    suspend fun reviews(): List<OwnReview> {
+        val items = request("$path/reviews").getJSONArray("items")
+        return List(items.length()) { index ->
+            val item = items.getJSONObject(index)
+            OwnReview(item.getInt("id"), item.getInt("gameId"), item.getString("gameName"),
+                item.getInt("rating"), item.value("text").orEmpty(), item.value("createdAt"),
+                item.getBoolean("hidden"))
+        }
+    }
+
+    suspend fun editReview(id: Int, rating: Int, text: String) {
+        request("$path/reviews/$id", "PUT", JSONObject().put("rating", rating).put("text", text.trim()))
+    }
+
+    suspend fun deleteReview(id: Int) {
+        request("$path/reviews/$id", "DELETE")
+    }
+
+    suspend fun notifications(): List<ProfileNotification> {
+        val items = request("$path/notifications").getJSONArray("items")
+        return List(items.length()) { index ->
+            val item = items.getJSONObject(index)
+            ProfileNotification(item.getInt("id"), item.value("type"), item.value("text").orEmpty(),
+                item.value("createdAt"))
+        }
+    }
+
+    private suspend fun request(path: String, method: String = "GET", data: JSONObject? = null) =
+        auth.withSession { token -> api.request(path, data, token, method) }
+
+    private fun JSONObject.profile() = ProfileDetails(getString("username"), getString("email"),
+        getString("role"), value("about").orEmpty(), value("avatar"))
+
+    private fun JSONObject.value(key: String): String? = if (isNull(key)) null else getString(key)
+}

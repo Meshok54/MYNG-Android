@@ -1,0 +1,453 @@
+package ru.vlsu.myng.mobile
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.util.Base64
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.unit.dp
+import java.io.ByteArrayOutputStream
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private enum class ProfilePage(val title: String) {
+    Home("Профиль"), Edit("Редактирование профиля"), Reviews("Мои отзывы"), News("Уведомления"),
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ProfileScreen(
+    api: ProfileApi,
+    onClose: () -> Unit,
+    onOpenCollections: () -> Unit,
+    onOpenGame: (Int) -> Unit,
+    onSignOut: () -> Unit,
+) {
+    var page by rememberSaveable { mutableStateOf(ProfilePage.Home) }
+    var details by remember { mutableStateOf<ProfileDetails?>(null) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    var refresh by remember { mutableIntStateOf(0) }
+    LaunchedEffect(refresh) {
+        loading = true
+        problem = null
+        try {
+            details = api.profile()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            problem = profileError(error)
+        } finally {
+            loading = false
+        }
+    }
+    val back = { if (page == ProfilePage.Home) onClose() else page = ProfilePage.Home }
+    BackHandler(onBack = back)
+    val profile = details
+    Scaffold(topBar = {
+        TopAppBar(
+            title = { Text(page.title) },
+            navigationIcon = {
+                TextButton(onClick = back) { Text(if (page == ProfilePage.Home) "‹ Каталог" else "‹ Назад") }
+            },
+        )
+    }) { padding ->
+        Box(Modifier.padding(padding).fillMaxSize()) {
+            when (page) {
+                ProfilePage.Home -> Column(
+                    Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    problem?.let { ProfileProblem(it) { refresh++ } }
+                    if (profile != null) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            ProfileAvatar(profile.username, profile.avatar, null)
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(profile.username, style = MaterialTheme.typography.headlineSmall)
+                                Text(profile.email, style = MaterialTheme.typography.bodyMedium)
+                                Text(roleTitle(profile.role), color = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                        Text("О себе", style = MaterialTheme.typography.titleMedium)
+                        Text(profile.about.ifBlank { "Описание пока не добавлено." })
+                        Button(onClick = { page = ProfilePage.Edit }, modifier = Modifier.fillMaxWidth()) {
+                            Text("Редактировать профиль")
+                        }
+                    }
+                    OutlinedButton(onClick = onOpenCollections, modifier = Modifier.fillMaxWidth()) {
+                        Text("Мои коллекции")
+                    }
+                    OutlinedButton(onClick = { page = ProfilePage.Reviews }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Мои отзывы")
+                    }
+                    OutlinedButton(onClick = { page = ProfilePage.News }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Уведомления")
+                    }
+                    TextButton(onClick = onSignOut) { Text("Выйти из аккаунта") }
+                }
+                ProfilePage.Edit -> if (profile != null) EditProfile(api, profile) {
+                    details = it
+                    page = ProfilePage.Home
+                }
+                ProfilePage.Reviews -> ReviewsPanel(api, onOpenGame)
+                ProfilePage.News -> NotificationsPanel(api)
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditProfile(api: ProfileApi, profile: ProfileDetails, onSaved: (ProfileDetails) -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val focus = LocalFocusManager.current
+    var username by rememberSaveable { mutableStateOf(profile.username) }
+    var about by rememberSaveable { mutableStateOf(profile.about) }
+    var avatar by remember { mutableStateOf<ByteArray?>(null) }
+    var loadingPhoto by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        if (uri != null) {
+            loadingPhoto = true
+            error = null
+            scope.launch {
+                try {
+                    avatar = withContext(Dispatchers.IO) {
+                        val input = context.contentResolver.openInputStream(uri)
+                            ?: error("Не удалось открыть выбранное фото.")
+                        input.use { stream ->
+                            val result = ByteArrayOutputStream()
+                            val chunk = ByteArray(8192)
+                            var size = stream.read(chunk)
+                            while (size != -1) {
+                                require(result.size() + size <= 4 * 1024 * 1024) { "Размер фото больше 4 МБ." }
+                                result.write(chunk, 0, size)
+                                size = stream.read(chunk)
+                            }
+                            result.toByteArray().also { bytes ->
+                                require(decodeAvatar(bytes) != null) { "Выберите растровое изображение." }
+                            }
+                        }
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    error = failure.message ?: "Не удалось прочитать фото."
+                } finally {
+                    loadingPhoto = false
+                }
+            }
+        }
+    }
+    Column(
+        Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            ProfileAvatar(username, profile.avatar, avatar)
+            Column {
+                OutlinedButton(onClick = { picker.launch("image/*") }, enabled = !saving && !loadingPhoto) {
+                    Text("Выбрать аватар")
+                }
+                Text("До 4 МБ", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        OutlinedTextField(username, { if (it.length <= 20) username = it },
+            Modifier.fillMaxWidth(), label = { Text("Ник") }, singleLine = true, enabled = !saving)
+        OutlinedTextField(about, { if (it.length <= 255) about = it },
+            Modifier.fillMaxWidth(), label = { Text("О себе") }, minLines = 3, enabled = !saving)
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        if (saving || loadingPhoto) LinearProgressIndicator(Modifier.fillMaxWidth())
+        Button(
+            enabled = username.isNotBlank() && !saving && !loadingPhoto,
+            onClick = {
+                focus.clearFocus()
+                saving = true
+                error = null
+                scope.launch {
+                    try {
+                        onSaved(api.update(username, about, avatar))
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        error = profileError(failure)
+                    } finally {
+                        saving = false
+                    }
+                }
+            },
+        ) { Text("Сохранить профиль") }
+    }
+}
+
+@Composable
+private fun ReviewsPanel(api: ProfileApi, onOpenGame: (Int) -> Unit) {
+    var items by remember { mutableStateOf<List<OwnReview>?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var refresh by remember { mutableIntStateOf(0) }
+    var edit by remember { mutableStateOf<OwnReview?>(null) }
+    var deleting by remember { mutableStateOf<OwnReview?>(null) }
+    var deletingNow by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(refresh) {
+        loading = true
+        error = null
+        try {
+            items = api.reviews()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            error = profileError(failure)
+        } finally {
+            loading = false
+        }
+    }
+    LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        error?.let { message -> item { ProfileProblem(message) { refresh++ } } }
+        if (items?.isEmpty() == true && !loading && error == null) item { Text("У вас пока нет отзывов.") }
+        items(items.orEmpty(), key = OwnReview::id) { review ->
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(onClick = { onOpenGame(review.gameId) }) { Text(review.gameName) }
+                    Text(review.rating.toString() + "/5" + (review.createdAt?.let { "  ·  " + it.take(10) } ?: ""))
+                    Text(review.text)
+                    if (review.hidden) Text("Скрыт модерацией", color = MaterialTheme.colorScheme.error)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TextButton(onClick = { edit = review }, enabled = !loading && !deletingNow) {
+                            Text("Редактировать")
+                        }
+                        TextButton(onClick = { deleting = review }, enabled = !loading && !deletingNow) {
+                            Text("Удалить")
+                        }
+                    }
+                }
+            }
+        }
+    }
+    edit?.let {
+        ReviewEditDialog(api, it, onClose = { edit = null }) {
+            edit = null
+            refresh++
+        }
+    }
+    deleting?.let { review ->
+        AlertDialog(
+            onDismissRequest = { if (!deletingNow) deleting = null },
+            title = { Text("Удалить отзыв?") },
+            text = { Text(review.gameName) },
+            confirmButton = {
+                TextButton(enabled = !deletingNow, onClick = {
+                    deletingNow = true
+                    scope.launch {
+                        try {
+                            api.deleteReview(review.id)
+                            items = items?.filterNot { it.id == review.id }
+                            deleting = null
+                            refresh++
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (failure: Exception) {
+                            error = profileError(failure)
+                            deleting = null
+                        } finally {
+                            deletingNow = false
+                        }
+                    }
+                }) { Text("Удалить отзыв") }
+            },
+            dismissButton = {
+                TextButton(enabled = !deletingNow, onClick = { deleting = null }) { Text("Отмена") }
+            },
+        )
+    }
+}
+
+@Composable
+private fun ReviewEditDialog(api: ProfileApi, review: OwnReview, onClose: () -> Unit, onSaved: () -> Unit) {
+    var rating by rememberSaveable { mutableIntStateOf(review.rating) }
+    var text by rememberSaveable { mutableStateOf(review.text) }
+    var saving by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    AlertDialog(
+        onDismissRequest = { if (!saving) onClose() },
+        title = { Text("Редактировать отзыв") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Оценка")
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    (1..5).forEach { value ->
+                        FilterChip(selected = rating == value, onClick = { rating = value },
+                            label = { Text(value.toString()) }, enabled = !saving)
+                    }
+                }
+                OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), minLines = 3,
+                    label = { Text("Текст отзыва") }, supportingText = { Text("От 10 символов") }, enabled = !saving)
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = text.trim().length >= 10 && !saving, onClick = {
+                saving = true
+                error = null
+                scope.launch {
+                    try {
+                        api.editReview(review.id, rating, text)
+                        onSaved()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        error = profileError(failure)
+                    } finally {
+                        saving = false
+                    }
+                }
+            }) { Text("Сохранить отзыв") }
+        },
+        dismissButton = { TextButton(enabled = !saving, onClick = onClose) { Text("Отмена") } },
+    )
+}
+
+@Composable
+private fun NotificationsPanel(api: ProfileApi) {
+    var notifications by remember { mutableStateOf<List<ProfileNotification>?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    var refresh by remember { mutableIntStateOf(0) }
+    LaunchedEffect(refresh) {
+        loading = true
+        error = null
+        try {
+            notifications = api.notifications()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            error = profileError(failure)
+        } finally {
+            loading = false
+        }
+    }
+    LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        error?.let { message -> item { ProfileProblem(message) { refresh++ } } }
+        if (notifications?.isEmpty() == true && !loading && error == null) item { Text("Уведомлений пока нет.") }
+        items(notifications.orEmpty(), key = ProfileNotification::id) { notification ->
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(when (notification.type) {
+                        "warning" -> "Предупреждение"
+                        "moderation" -> "Модерация"
+                        "news" -> "Новости"
+                        else -> "Система"
+                    }, style = MaterialTheme.typography.titleMedium)
+                    Text(notification.text)
+                    notification.createdAt?.let { Text(it.take(10), style = MaterialTheme.typography.bodySmall) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfileProblem(message: String, retry: () -> Unit) {
+    Column {
+        Text(message, color = MaterialTheme.colorScheme.error)
+        TextButton(onClick = retry) { Text("Повторить") }
+    }
+}
+
+@Composable
+private fun ProfileAvatar(username: String, encoded: String?, local: ByteArray?) {
+    val image by produceState<Bitmap?>(null, encoded, local) {
+        value = withContext(Dispatchers.Default) {
+            val bytes = local ?: encoded?.let { runCatching { Base64.decode(it, Base64.DEFAULT) }.getOrNull() }
+            bytes?.let(::decodeAvatar)
+        }
+    }
+    Box(Modifier.size(84.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant),
+        contentAlignment = Alignment.Center) {
+        val picture = image
+        if (picture == null) {
+            Text(username.take(1).uppercase(), style = MaterialTheme.typography.headlineMedium)
+        } else {
+            Image(picture.asImageBitmap(), "Аватар профиля", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        }
+    }
+}
+
+private fun decodeAvatar(bytes: ByteArray): Bitmap? {
+    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+    if (options.outWidth <= 0 || options.outHeight <= 0) return null
+    var sample = 1
+    while (maxOf(options.outWidth, options.outHeight) / sample > 600) sample *= 2
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+}
+
+private fun profileError(error: Exception): String = when (error) {
+    is ApiError -> error.serverMessage ?: "Сервер отклонил запрос (" + error.status + ")."
+    else -> "Не удалось выполнить запрос. Проверьте подключение к MYNG."
+}
+
+private fun roleTitle(role: String): String = when (role) {
+    "user" -> "Пользователь"
+    "dev" -> "Разработчик"
+    "mod" -> "Модератор"
+    "admin" -> "Администратор"
+    else -> role
+}
