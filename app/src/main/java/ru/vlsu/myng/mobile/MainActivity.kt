@@ -64,6 +64,7 @@ private val ratings = linkedMapOf("" to "Любой рейтинг", "1" to "1 �
 class MainActivity : ComponentActivity() {
     private val catalog by viewModels<CatalogViewModel>()
     private val documentation by viewModels<DocsViewModel>()
+    private val auth by viewModels<AuthViewModel>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -71,15 +72,23 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme(colorScheme = colors) {
                 val state by catalog.state.collectAsStateWithLifecycle()
+                val authState by auth.state.collectAsStateWithLifecycle()
+                val account = authState.account
                 var showDocumentation by rememberSaveable { mutableStateOf(false) }
+                var showProfile by rememberSaveable { mutableStateOf(false) }
                 val screens = rememberSaveableStateHolder()
                 if (showDocumentation) {
                     DocumentationScreen(documentation) { showDocumentation = false }
+                } else if (showProfile && account != null) {
+                    BasicProfile(account, { showProfile = false }, auth::signOut)
+                } else if (showProfile) {
+                    AuthScreen(auth) { showProfile = false }
                 } else {
                     screens.SaveableStateProvider("catalog") {
                         MyngScreen(
                             state, catalog,
                             onOpenDocumentation = { showDocumentation = true },
+                            onOpenProfile = { showProfile = true },
                         )
                     }
                 }
@@ -94,6 +103,7 @@ private fun MyngScreen(
     state: CatalogState,
     catalog: CatalogViewModel,
     onOpenDocumentation: () -> Unit,
+    onOpenProfile: () -> Unit,
 ) {
     val selectedId = state.selectedId
     BackHandler(enabled = selectedId != null, onBack = catalog::closeGame)
@@ -105,6 +115,7 @@ private fun MyngScreen(
                 actions = {
                     if (selectedId == null) {
                         TextButton(onClick = onOpenDocumentation) { Text("Документация") }
+                        TextButton(onClick = onOpenProfile) { Text("Профиль") }
                     }
                 },
                 navigationIcon = {
@@ -344,3 +355,24 @@ private fun StatusPanel(text: String, retry: (() -> Unit)? = null) {
 private fun ratingLabel(game: Game): String =
     if (game.reviewsCount == 0) "Нет оценок"
     else "${String.format(Locale.getDefault(), "%.1f", game.rating)}/5 · ${game.reviewsCount} отз."
+
+@Composable
+private fun BasicProfile(
+    account: MyngAccount,
+    onClose: () -> Unit,
+    onSignOut: () -> Unit,
+    onOpenCollections: (() -> Unit)? = null,
+) {
+    Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        TextButton(onClick = onClose) { Text("‹ Каталог") }
+        Text("Профиль", style = MaterialTheme.typography.headlineMedium)
+        Text(account.username)
+        Text(account.email)
+        Text(account.role)
+        if (onOpenCollections != null) {
+            OutlinedButton(onClick = onOpenCollections) { Text("Мои коллекции") }
+        }
+        TextButton(onClick = onSignOut) { Text("Выйти из аккаунта") }
+    }
+}
