@@ -35,6 +35,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -110,7 +111,7 @@ class MainActivity : ComponentActivity() {
                 } else {
                     screens.SaveableStateProvider("catalog") {
                         MyngScreen(
-                            state, catalog, collections, authState.account != null,
+                            state, catalog, collections, profileApi, authState.account,
                             onOpenDocumentation = { showDocumentation = true },
                             onOpenProfile = { showProfile = true },
                         )
@@ -127,7 +128,8 @@ private fun MyngScreen(
     state: CatalogState,
     catalog: CatalogViewModel,
     collections: CollectionsApi,
-    signedIn: Boolean,
+    profileApi: ProfileApi,
+    account: MyngAccount?,
     onOpenDocumentation: () -> Unit,
     onOpenProfile: () -> Unit,
 ) {
@@ -157,7 +159,15 @@ private fun MyngScreen(
         Box(Modifier.fillMaxSize().padding(insets)) {
             when {
                 selectedId == null -> CatalogScreen(state, catalog)
-                state.selected != null -> GameScreen(state.selected) { addingToCollection = true }
+                state.selected != null -> key(state.selected.id, account?.email) {
+                    GameScreen(state.selected, profileApi, account != null,
+                        onAddToCollection = { addingToCollection = true },
+                        onLogin = onOpenProfile,
+                        onChanged = { message ->
+                            catalog.openGame(state.selected.id)
+                            scope.launch { snackbar.showSnackbar(message) }
+                        })
+                }
                 state.detailError != null -> StatusPanel(state.detailError) { catalog.openGame(selectedId) }
                 else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
@@ -166,7 +176,7 @@ private fun MyngScreen(
         }
     }
     if (addingToCollection && selectedId != null) {
-        if (signedIn) {
+        if (account != null) {
             AddGameToCollectionDialog(collections, selectedId, onClose = { addingToCollection = false }) {
                 addingToCollection = false
                 scope.launch { snackbar.showSnackbar("Добавлено в «" + it + "»") }
@@ -324,7 +334,47 @@ private fun Choice(label: String, value: String, options: Map<String, String>, s
 }
 
 @Composable
-private fun GameScreen(game: Game, onAddToCollection: () -> Unit) {
+private fun GameScreen(
+    game: Game,
+    api: ProfileApi,
+    signedIn: Boolean,
+    onAddToCollection: () -> Unit,
+    onLogin: () -> Unit,
+    onChanged: (String) -> Unit,
+) {
+    var status by remember { mutableStateOf<ReviewStatus?>(null) }
+    var retry by remember { mutableIntStateOf(0) }
+    var failure by remember { mutableStateOf<String?>(null) }
+    var writing by rememberSaveable { mutableStateOf(false) }
+    var reporting by remember { mutableStateOf<Review?>(null) }
+    LaunchedEffect(retry) {
+        if (signedIn) {
+            failure = null
+            try {
+                status = api.reviewStatus(game.id)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                failure = profileError(error)
+            }
+        }
+    }
+    if (writing) {
+        ReviewDialog(null, onClose = { writing = false }, submit = { rating, text ->
+            api.publishReview(game.id, rating, text)
+        }) {
+            writing = false
+            onChanged("Отзыв опубликован")
+        }
+    }
+    reporting?.let { review ->
+        ReportDialog(review, onClose = { reporting = null }) {
+            api.reportReview(game.id, review.id)
+            reporting = null
+            onChanged("Жалоба отправлена")
+        }
+    }
+    val actions = status
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -350,17 +400,72 @@ private fun GameScreen(game: Game, onAddToCollection: () -> Unit) {
                 Text(game.description)
             }
         }
-        item { Text("Последние отзывы", style = MaterialTheme.typography.titleLarge) }
+        item {
+            Text("Последние отзывы", style = MaterialTheme.typography.titleLarge)
+            when {
+                !signedIn -> TextButton(onClick = onLogin) { Text("Войти, чтобы оставить отзыв") }
+                failure != null -> {
+                    Text(failure.orEmpty(), color = MaterialTheme.colorScheme.error)
+                    TextButton(onClick = { retry++ }) { Text("Повторить") }
+                }
+                actions == null -> LinearProgressIndicator()
+                actions.ownId != null -> Text("Ваш отзыв доступен в профиле")
+                !actions.developer -> Button(onClick = { writing = true }) { Text("Оставить отзыв") }
+            }
+        }
         if (game.reviews.isEmpty()) item { Text("Отзывов пока нет.") }
         items(game.reviews) { review ->
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp)) {
                     Text("${review.author} · ${review.rating}/5", fontWeight = FontWeight.SemiBold)
                     if (review.text.isNotBlank()) Text(review.text)
+                    if (actions != null && actions.ownId != review.id) {
+                        if (review.id in actions.reported) {
+                            Text("Жалоба отправлена", style = MaterialTheme.typography.bodySmall)
+                        } else {
+                            TextButton(onClick = { reporting = review }) { Text("Пожаловаться") }
+                        }
+                    }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun ReportDialog(review: Review, onClose: () -> Unit, submit: suspend () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var sending by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = { if (!sending) onClose() },
+        title = { Text("Пожаловаться на отзыв?") },
+        text = {
+            Column {
+                Text(review.author, fontWeight = FontWeight.SemiBold)
+                Text(review.text, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !sending, onClick = {
+                sending = true
+                scope.launch {
+                    try {
+                        submit()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        error = if (failure is ApiError && failure.status == 409)
+                            "Вы уже жаловались на этот отзыв" else profileError(failure)
+                    } finally {
+                        sending = false
+                    }
+                }
+            }) { Text("Отправить жалобу") }
+        },
+        dismissButton = { TextButton(enabled = !sending, onClick = onClose) { Text("Отмена") } },
+    )
 }
 
 @Composable

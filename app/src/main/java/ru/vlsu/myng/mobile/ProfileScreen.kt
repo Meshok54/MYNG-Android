@@ -373,8 +373,10 @@ private fun ReviewsPanel(api: ProfileApi, onOpenGame: (Int) -> Unit) {
             }
         }
     }
-    edit?.let {
-        ReviewEditDialog(api, it, onClose = { edit = null }) {
+    edit?.let { review ->
+        ReviewDialog(review, onClose = { edit = null }, submit = { rating, text ->
+            api.editReview(review.id, rating, text)
+        }) {
             edit = null
             refresh++
         }
@@ -412,15 +414,20 @@ private fun ReviewsPanel(api: ProfileApi, onOpenGame: (Int) -> Unit) {
 }
 
 @Composable
-private fun ReviewEditDialog(api: ProfileApi, review: OwnReview, onClose: () -> Unit, onSaved: () -> Unit) {
-    var rating by rememberSaveable { mutableIntStateOf(review.rating) }
-    var text by rememberSaveable { mutableStateOf(review.text) }
+internal fun ReviewDialog(
+    review: OwnReview?,
+    onClose: () -> Unit,
+    submit: suspend (Int, String) -> Unit,
+    onSaved: () -> Unit,
+) {
+    var rating by rememberSaveable { mutableIntStateOf(review?.rating ?: 0) }
+    var text by rememberSaveable { mutableStateOf(review?.text.orEmpty()) }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     AlertDialog(
         onDismissRequest = { if (!saving) onClose() },
-        title = { Text("Редактировать отзыв") },
+        title = { Text(if (review == null) "Оставить отзыв" else "Редактировать отзыв") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Оценка")
@@ -436,12 +443,12 @@ private fun ReviewEditDialog(api: ProfileApi, review: OwnReview, onClose: () -> 
             }
         },
         confirmButton = {
-            TextButton(enabled = text.trim().length >= 10 && !saving, onClick = {
+            TextButton(enabled = rating in 1..5 && text.trim().length >= 10 && !saving, onClick = {
                 saving = true
                 error = null
                 scope.launch {
                     try {
-                        api.editReview(review.id, rating, text)
+                        submit(rating, text)
                         onSaved()
                     } catch (cancelled: CancellationException) {
                         throw cancelled
@@ -451,7 +458,7 @@ private fun ReviewEditDialog(api: ProfileApi, review: OwnReview, onClose: () -> 
                         saving = false
                     }
                 }
-            }) { Text("Сохранить отзыв") }
+            }) { Text(if (review == null) "Опубликовать" else "Сохранить отзыв") }
         },
         dismissButton = { TextButton(enabled = !saving, onClick = onClose) { Text("Отмена") } },
     )
@@ -533,7 +540,7 @@ private fun decodeAvatar(bytes: ByteArray): Bitmap? {
     return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
 }
 
-private fun profileError(error: Exception): String = when (error) {
+internal fun profileError(error: Exception): String = when (error) {
     is ApiError -> error.serverMessage ?: "Сервер отклонил запрос (" + error.status + ")."
     else -> "Не удалось выполнить запрос. Проверьте подключение к MYNG."
 }

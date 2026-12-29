@@ -26,6 +26,8 @@ internal data class OwnReview(
 
 internal data class ProfileNotification(val id: Int, val type: String?, val text: String, val createdAt: String?)
 
+internal data class ReviewStatus(val developer: Boolean, val ownId: Int?, val reported: Set<Int>)
+
 internal class ProfileApi(private val auth: AuthViewModel) {
 
     private val api = ApiClient()
@@ -62,6 +64,22 @@ internal class ProfileApi(private val auth: AuthViewModel) {
         request("$path/developer-application", "POST", JSONObject()
             .put("githubUsername", githubUsername.trim())
             .put("text", text.trim()))
+    }
+
+    suspend fun reviewStatus(gameId: Int): ReviewStatus {
+        val result = request("$path/games/$gameId/reviews")
+        val ids = result.getJSONArray("reportedIds")
+        return ReviewStatus(result.getBoolean("developer"),
+            if (result.isNull("ownReviewId")) null else result.getInt("ownReviewId"),
+            List(ids.length()) { ids.getInt(it) }.toSet())
+    }
+
+    suspend fun publishReview(gameId: Int, rating: Int, text: String) {
+        request("$path/games/$gameId/reviews", "POST", JSONObject().put("rating", rating).put("text", text.trim()))
+    }
+
+    suspend fun reportReview(gameId: Int, reviewId: Int) {
+        request("$path/games/$gameId/reviews/$reviewId/report", "POST")
     }
 
     suspend fun reviews(): List<OwnReview> {

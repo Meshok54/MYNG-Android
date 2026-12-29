@@ -29,7 +29,7 @@ data class Game(
     val reviews: List<Review>,
 )
 
-data class Review(val author: String, val rating: Int, val text: String)
+data class Review(val id: Int, val author: String, val rating: Int, val text: String)
 data class GamePage(val items: List<Game>, val page: Int, val totalPages: Int, val total: Long)
 
 class GameApi(baseUrl: String = BuildConfig.API_URL) {
@@ -77,6 +77,7 @@ private fun JSONObject.game(): Game {
         releaseDate = stringOrNull("firstReleaseDate"),
         reviews = optJSONArray("recentReviews")?.map {
             Review(
+                it.getInt("id"),
                 it.stringOrNull("authorUsername") ?: "Пользователь",
                 it.optInt("rating"),
                 it.stringOrNull("text").orEmpty(),

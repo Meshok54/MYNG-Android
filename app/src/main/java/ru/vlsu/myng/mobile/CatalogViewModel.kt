@@ -80,7 +80,11 @@ class CatalogViewModel : ViewModel() {
         detailJob = viewModelScope.launch {
             try {
                 val game = api.game(id)
-                mutableState.update { it.copy(selected = game) }
+                mutableState.update { current ->
+                    current.copy(selected = game, items = current.items.map { item ->
+                        if (item.id == game.id) game else item
+                    })
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
