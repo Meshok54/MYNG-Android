@@ -66,6 +66,38 @@ internal class ProfileApi(private val auth: AuthViewModel) {
             .put("text", text.trim()))
     }
 
+    private val developerGamesPath get() = "$path/developer/games"
+
+    suspend fun developerGames(): List<DeveloperGame> {
+        val items = request(developerGamesPath).getJSONArray("items")
+        return List(items.length()) { items.getJSONObject(it).developerGame() }
+    }
+
+    suspend fun developerGame(id: Int): DeveloperGameDetails {
+        val result = request("$developerGamesPath/$id")
+        val versions = result.getJSONArray("versions")
+        return DeveloperGameDetails(result.getJSONObject("game").developerGame(),
+            result.value("description").orEmpty(), List(versions.length()) { index ->
+                val version = versions.getJSONObject(index)
+                DeveloperGameVersion(version.getInt("id"), version.getString("name"),
+                    version.value("createdAt")?.take(10),
+                    if (version.isNull("approved")) null else version.getBoolean("approved"))
+            })
+    }
+
+    suspend fun editDeveloperGame(id: Int, name: String, description: String) {
+        request("$developerGamesPath/$id", "PUT",
+            JSONObject().put("name", name.trim()).put("description", description.trim()))
+    }
+
+    suspend fun deleteDeveloperVersion(gameId: Int, versionId: Int) {
+        request("$developerGamesPath/$gameId/versions/$versionId", "DELETE")
+    }
+
+    private fun JSONObject.developerGame() = DeveloperGame(
+        getInt("id"), getString("name"), getInt("views"), getInt("launches"),
+        getDouble("rating"), getInt("reviewCount"))
+
     suspend fun reviewStatus(gameId: Int): ReviewStatus {
         val result = request("$path/games/$gameId/reviews")
         val ids = result.getJSONArray("reportedIds")

@@ -62,6 +62,7 @@ import kotlinx.coroutines.withContext
 
 private enum class ProfilePage(val title: String) {
     Home("Профиль"), Edit("Редактирование профиля"), Reviews("Мои отзывы"), News("Уведомления"),
+    DeveloperGames("Мои игры"),
     DeveloperApplication("Заявка на роль разработчика"),
 }
 
@@ -92,7 +93,14 @@ internal fun ProfileScreen(
             loading = false
         }
     }
-    val back = { if (page == ProfilePage.Home) onClose() else page = ProfilePage.Home }
+    var selectedGame by rememberSaveable { mutableStateOf<Int?>(null) }
+    val back = {
+        when {
+            page == ProfilePage.Home -> onClose()
+            selectedGame != null -> selectedGame = null
+            else -> page = ProfilePage.Home
+        }
+    }
     BackHandler(onBack = back)
     val profile = details
     Scaffold(topBar = {
@@ -136,6 +144,10 @@ internal fun ProfileScreen(
                     OutlinedButton(onClick = { page = ProfilePage.News }, modifier = Modifier.fillMaxWidth()) {
                         Text("Уведомления")
                     }
+                    if (profile?.role == "dev") {
+                        OutlinedButton(onClick = { page = ProfilePage.DeveloperGames },
+                            modifier = Modifier.fillMaxWidth()) { Text("Мои игры") }
+                    }
                     if (profile?.role == "user") {
                         OutlinedButton(onClick = { page = ProfilePage.DeveloperApplication },
                             modifier = Modifier.fillMaxWidth()) {
@@ -150,6 +162,9 @@ internal fun ProfileScreen(
                 }
                 ProfilePage.Reviews -> ReviewsPanel(api, onOpenGame)
                 ProfilePage.News -> NotificationsPanel(api)
+                ProfilePage.DeveloperGames -> if (profile?.role == "dev") {
+                    DeveloperGames(api, selectedGame) { selectedGame = it }
+                }
                 ProfilePage.DeveloperApplication -> if (profile?.role == "user") DeveloperApplicationPanel(api)
             }
         }
