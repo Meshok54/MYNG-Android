@@ -31,13 +31,14 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.util.Locale
 
@@ -54,6 +55,21 @@ private val genres = linkedMapOf(
     "simulation" to "Симуляторы", "strategy" to "Стратегии", "sports" to "Спорт",
     "puzzle" to "Головоломки", "horror" to "Хоррор", "platformer" to "Платформеры",
     "sandbox" to "Песочницы", "visual_novel" to "Визуальные новеллы", "roguelike" to "Рогалики",
+)
+private val genreIcons = mapOf(
+    "" to R.drawable.catalog_all,
+    "action" to R.drawable.catalog_action,
+    "adventure" to R.drawable.catalog_adventure,
+    "rpg" to R.drawable.catalog_rpg,
+    "simulation" to R.drawable.catalog_simulation,
+    "strategy" to R.drawable.catalog_strategy,
+    "sports" to R.drawable.catalog_sports,
+    "puzzle" to R.drawable.catalog_puzzle,
+    "horror" to R.drawable.catalog_horror,
+    "platformer" to R.drawable.catalog_platformer,
+    "sandbox" to R.drawable.catalog_sandbox,
+    "visual_novel" to R.drawable.catalog_visual_novel,
+    "roguelike" to R.drawable.catalog_roguelike,
 )
 private val sorts = linkedMapOf(
     "newest" to "Сначала новые", "oldest" to "Сначала старые",
@@ -218,7 +234,7 @@ private fun CatalogScreen(state: CatalogState, catalog: CatalogViewModel) {
     val focus = LocalFocusManager.current
     val submit = {
         focus.clearFocus()
-        catalog.applyFilters(state.filters.copy(search = search))
+        catalog.applyFilters(state.filters.copy(search = search.trim()))
     }
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
@@ -240,6 +256,7 @@ private fun CatalogScreen(state: CatalogState, catalog: CatalogViewModel) {
                     Text("Игр: ${state.total}", modifier = Modifier.align(Alignment.CenterVertically))
                 }
             }
+            AppliedFilters(state.filters, catalog::applyFilters)
         }
         if (state.loading && state.items.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
@@ -270,7 +287,7 @@ private fun CatalogScreen(state: CatalogState, catalog: CatalogViewModel) {
     if (showFilters) {
         FiltersDialog(state.filters, onDismiss = { showFilters = false }) {
             showFilters = false
-            catalog.applyFilters(it.copy(search = search))
+            catalog.applyFilters(it.copy(search = state.filters.search))
         }
     }
 }
@@ -293,55 +310,177 @@ private fun GameCard(game: Game, open: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AppliedFilters(filters: Filters, onChange: (Filters) -> Unit) {
+    val active = buildList {
+        genres[filters.genre]?.takeIf { filters.genre.isNotBlank() }?.let {
+            add(it to filters.copy(genre = ""))
+        }
+        filters.tags.forEach { tag -> add("#$tag" to filters.copy(tags = filters.tags - tag)) }
+        if (filters.developerUsername.isNotBlank()) {
+            add("@${filters.developerUsername}" to filters.copy(developerUsername = ""))
+        }
+        ratings[filters.minRating]?.takeIf { filters.minRating.isNotBlank() }?.let {
+            add("Рейтинг: $it" to filters.copy(minRating = ""))
+        }
+        val defaultSort = Filters().sort
+        sorts[filters.sort]?.takeIf { filters.sort != defaultSort }?.let {
+            add(it to filters.copy(sort = defaultSort))
+        }
+    }
+    if (active.isEmpty()) return
+    FlowRow(
+        Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(max = 144.dp).verticalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        active.forEach { (label, updated) -> RemovableFilter(label) { onChange(updated) } }
+    }
+}
+
+@Composable
+private fun RemovableFilter(label: String, onRemove: () -> Unit) {
+    InputChip(selected = true, onClick = onRemove,
+        label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        trailingIcon = { Text("×") })
+}
+
 @Composable
 private fun FiltersDialog(current: Filters, onDismiss: () -> Unit, onApply: (Filters) -> Unit) {
     var genre by rememberSaveable { mutableStateOf(current.genre) }
-    var tags by rememberSaveable { mutableStateOf(current.tags) }
-    var developer by rememberSaveable { mutableStateOf(current.developerId) }
+    var tags by rememberSaveable { mutableStateOf(ArrayList(current.tags)) }
+    var developer by rememberSaveable { mutableStateOf(current.developerUsername) }
     var rating by rememberSaveable { mutableStateOf(current.minRating) }
     var sort by rememberSaveable { mutableStateOf(current.sort) }
-    val validDeveloper = developer.isBlank() || (developer.toIntOrNull() ?: 0) > 0
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Фильтры каталога") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Choice("Жанр", genre, genres) { genre = it }
-                OutlinedTextField(tags, { tags = it }, label = { Text("Теги через запятую") },
-                    singleLine = true)
-                OutlinedTextField(
+                Choice("Жанр", genre, genres, genreIcons) { genre = it }
+                TagPicker(tags, onAdd = { tags = ArrayList(tags + it) }, onRemove = { tags = ArrayList(tags - it) })
+                val api = remember { GameApi() }
+                SuggestionField(
                     value = developer,
-                    onValueChange = { developer = it },
-                    label = { Text("ID разработчика") },
-                    singleLine = true,
-                    isError = !validDeveloper,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    onChange = { developer = it },
+                    label = "Ник разработчика",
+                    unavailable = "Не удалось загрузить разработчиков",
+                    noMatches = "Нет подходящих разработчиков",
+                    load = { api.developerSuggestions(it.removePrefix("@")) },
+                    onChoose = { developer = it },
+                    showOnEmpty = false,
                 )
                 Choice("Рейтинг", rating, ratings) { rating = it }
                 Choice("Сортировка", sort, sorts) { sort = it }
             }
         },
         confirmButton = {
-            TextButton(
-                enabled = validDeveloper,
-                onClick = { onApply(current.copy(genre = genre, tags = tags, developerId = developer.trim(),
-                    minRating = rating, sort = sort)) },
-            ) { Text("Применить") }
+            TextButton(onClick = { onApply(current.copy(genre = genre, tags = tags.toList(),
+                developerUsername = developer.trim().removePrefix("@"), minRating = rating, sort = sort)) }) {
+                Text("Применить")
+            }
         },
         dismissButton = { TextButton(onClick = { onApply(Filters()) }) { Text("Сбросить фильтры") } },
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Choice(label: String, value: String, options: Map<String, String>, select: (String) -> Unit) {
+private fun TagPicker(selected: List<String>, onAdd: (String) -> Unit, onRemove: (String) -> Unit) {
+    val api = remember { GameApi() }
+    var query by rememberSaveable { mutableStateOf("") }
+    if (selected.isNotEmpty()) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            selected.forEach { tag -> RemovableFilter("#$tag") { onRemove(tag) } }
+        }
+    }
+    SuggestionField(query, { query = it }, "Добавить тег",
+        unavailable = "Не удалось загрузить теги",
+        noMatches = "Нет подходящих тегов",
+        load = { api.tagSuggestions(it).filterNot(selected::contains) },
+        onChoose = { onAdd(it); query = "" })
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SuggestionField(
+    value: String,
+    onChange: (String) -> Unit,
+    label: String,
+    unavailable: String,
+    noMatches: String,
+    load: suspend (String) -> List<String>,
+    onChoose: (String) -> Unit,
+    showOnEmpty: Boolean = true,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    var suggestions by remember { mutableStateOf<List<String>>(emptyList()) }
+    var message by remember { mutableStateOf<String?>(null) }
+    var loading by remember { mutableStateOf(false) }
+    val query = value.trim()
+    val show = expanded && (showOnEmpty || query.isNotEmpty())
+    LaunchedEffect(query, show) {
+        if (show) {
+            loading = true
+            message = null
+            suggestions = emptyList()
+            try {
+                delay(200)
+                suggestions = load(query)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                message = unavailable
+            } finally {
+                loading = false
+            }
+        }
+    }
+    ExposedDropdownMenuBox(expanded = show, onExpandedChange = { expanded = it }) {
+        OutlinedTextField(
+            value = value,
+            onValueChange = { onChange(it); suggestions = emptyList(); expanded = true },
+            label = { Text(label) },
+            modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryEditable).fillMaxWidth(),
+            singleLine = true,
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(show) },
+        )
+        ExposedDropdownMenu(expanded = show, onDismissRequest = { expanded = false },
+            modifier = Modifier.heightIn(max = 220.dp)) {
+            if (suggestions.isEmpty()) {
+                DropdownMenuItem(text = { Text(message ?: if (loading) "Поиск…" else noMatches) },
+                    onClick = {}, enabled = false)
+            }
+            suggestions.forEach { result ->
+                DropdownMenuItem(text = { Text(result) }, onClick = {
+                    expanded = false
+                    onChoose(result)
+                })
+            }
+        }
+    }
+}
+
+@Composable
+private fun Choice(label: String, value: String, options: Map<String, String>,
+                   icons: Map<String, Int> = emptyMap(), select: (String) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     Box {
         OutlinedButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth()) {
+            icons[value]?.let {
+                Icon(painterResource(it), contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+            }
             Text("$label: ${options[value].orEmpty()}")
         }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false },
+            modifier = Modifier.heightIn(max = 320.dp)) {
             options.forEach { (key, title) ->
-                DropdownMenuItem(text = { Text(title) }, onClick = { select(key); expanded = false })
+                val icon = icons[key]
+                DropdownMenuItem(text = { Text(title) }, onClick = { select(key); expanded = false },
+                    leadingIcon = if (icon == null) null else ({
+                        Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(20.dp))
+                    }))
             }
         }
     }

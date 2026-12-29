@@ -7,8 +7,8 @@ import org.json.JSONObject
 data class Filters(
     val search: String = "",
     val genre: String = "",
-    val tags: String = "",
-    val developerId: String = "",
+    val tags: List<String> = emptyList(),
+    val developerUsername: String = "",
     val minRating: String = "",
     val sort: String = "newest",
 )
@@ -43,10 +43,10 @@ class GameApi(baseUrl: String = BuildConfig.API_URL) {
             .appendQueryParameter("sort", filters.sort)
         if (filters.search.isNotBlank()) path.appendQueryParameter("search", filters.search.trim())
         if (filters.genre.isNotBlank()) path.appendQueryParameter("genre", filters.genre)
-        filters.tags.split(',').map(String::trim).filter(String::isNotEmpty).distinct().forEach {
+        filters.tags.forEach {
             path.appendQueryParameter("tags", it)
         }
-        if (filters.developerId.isNotBlank()) path.appendQueryParameter("developerId", filters.developerId.trim())
+        if (filters.developerUsername.isNotBlank()) path.appendQueryParameter("developerUsername", filters.developerUsername.trim())
         if (filters.minRating.isNotBlank()) path.appendQueryParameter("minRating", filters.minRating)
         val result = api.request(path.toString())
         return GamePage(
@@ -55,6 +55,16 @@ class GameApi(baseUrl: String = BuildConfig.API_URL) {
             totalPages = result.getInt("totalPages"),
             total = result.getLong("totalElements"),
         )
+    }
+
+    suspend fun tagSuggestions(query: String): List<String> = suggestions("tags", query)
+
+    suspend fun developerSuggestions(query: String): List<String> = suggestions("developers", query)
+
+    private suspend fun suggestions(resource: String, query: String): List<String> {
+        val path = Uri.Builder().path("api/v1/games/$resource").appendQueryParameter("query", query).toString()
+        val items = api.request(path).getJSONArray("items")
+        return List(items.length()) { items.getString(it) }
     }
 
     suspend fun game(id: Int): Game = api.request("api/v1/games/$id").game()
