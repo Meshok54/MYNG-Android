@@ -74,15 +74,20 @@ class CatalogViewModel : ViewModel() {
         }
     }
 
-    fun openGame(id: Int) {
+    internal fun openGame(id: Int, ownerApi: ProfileApi? = null) {
         detailJob?.cancel()
         mutableState.update { it.copy(selectedId = id, selected = null, detailError = null) }
         detailJob = viewModelScope.launch {
             try {
-                val game = api.game(id)
+                val game = try {
+                    api.game(id)
+                } catch (failure: ApiError) {
+                    if (failure.status != 404 || ownerApi == null) throw failure
+                    ownerApi.developerCard(id)
+                }
                 mutableState.update { current ->
-                    current.copy(selected = game, items = current.items.map { item ->
-                        if (item.id == game.id) game else item
+                    current.copy(selected = game, items = current.items.mapNotNull { item ->
+                        if (item.id == game.id) game.takeIf { it.published } else item
                     })
                 }
             } catch (cancelled: CancellationException) {

@@ -3,7 +3,7 @@ package ru.vlsu.myng.mobile
 import org.json.JSONObject
 
 internal data class CollectionSummary(val id: Int, val name: String)
-internal data class CollectionGame(val id: Int, val name: String)
+internal data class CollectionGame(val id: Int, val name: String, val cover: String?)
 internal data class CollectionDetail(val id: Int, val name: String, val games: List<CollectionGame>)
 
 internal class CollectionsApi(private val auth: AuthViewModel) {
@@ -25,7 +25,7 @@ internal class CollectionsApi(private val auth: AuthViewModel) {
         val games = data.getJSONArray("games")
         return CollectionDetail(data.getInt("id"), data.getString("name"), List(games.length()) { index ->
             val game = games.getJSONObject(index)
-            CollectionGame(game.getInt("id"), game.getString("name"))
+            CollectionGame(game.getInt("id"), game.getString("name"), game.optString("base64Image").takeUnless { game.isNull("base64Image") })
         })
     }
 

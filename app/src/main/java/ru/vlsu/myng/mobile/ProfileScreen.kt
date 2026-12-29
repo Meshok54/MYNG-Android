@@ -93,14 +93,7 @@ internal fun ProfileScreen(
             loading = false
         }
     }
-    var selectedGame by rememberSaveable { mutableStateOf<Int?>(null) }
-    val back = {
-        when {
-            page == ProfilePage.Home -> onClose()
-            selectedGame != null -> selectedGame = null
-            else -> page = ProfilePage.Home
-        }
-    }
+    val back = { if (page == ProfilePage.Home) onClose() else page = ProfilePage.Home }
     BackHandler(onBack = back)
     val profile = details
     Scaffold(topBar = {
@@ -163,7 +156,7 @@ internal fun ProfileScreen(
                 ProfilePage.Reviews -> ReviewsPanel(api, onOpenGame)
                 ProfilePage.News -> NotificationsPanel(api)
                 ProfilePage.DeveloperGames -> if (profile?.role == "dev") {
-                    DeveloperGames(api, selectedGame) { selectedGame = it }
+                    DeveloperGames(api, onOpenGame)
                 }
                 ProfilePage.DeveloperApplication -> if (profile?.role == "user") DeveloperApplicationPanel(api)
             }
@@ -350,8 +343,6 @@ private fun ReviewsPanel(api: ProfileApi, onOpenGame: (Int) -> Unit) {
     var refresh by remember { mutableIntStateOf(0) }
     var edit by remember { mutableStateOf<OwnReview?>(null) }
     var deleting by remember { mutableStateOf<OwnReview?>(null) }
-    var deletingNow by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
     LaunchedEffect(refresh) {
         loading = true
         error = null
@@ -372,15 +363,18 @@ private fun ReviewsPanel(api: ProfileApi, onOpenGame: (Int) -> Unit) {
         items(items.orEmpty(), key = OwnReview::id) { review ->
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TextButton(onClick = { onOpenGame(review.gameId) }) { Text(review.gameName) }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        GameCover(review.gameName, review.gameCover, Modifier.size(48.dp, 40.dp))
+                        TextButton(onClick = { onOpenGame(review.gameId) }) { Text(review.gameName) }
+                    }
                     Text(review.rating.toString() + "/5" + (review.createdAt?.let { "  ·  " + it.take(10) } ?: ""))
                     Text(review.text)
                     if (review.hidden) Text("Скрыт модерацией", color = MaterialTheme.colorScheme.error)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        TextButton(onClick = { edit = review }, enabled = !loading && !deletingNow) {
+                        TextButton(onClick = { edit = review }, enabled = !loading) {
                             Text("Редактировать")
                         }
-                        TextButton(onClick = { deleting = review }, enabled = !loading && !deletingNow) {
+                        TextButton(onClick = { deleting = review }, enabled = !loading) {
                             Text("Удалить")
                         }
                     }
@@ -397,35 +391,47 @@ private fun ReviewsPanel(api: ProfileApi, onOpenGame: (Int) -> Unit) {
         }
     }
     deleting?.let { review ->
-        AlertDialog(
-            onDismissRequest = { if (!deletingNow) deleting = null },
-            title = { Text("Удалить отзыв?") },
-            text = { Text(review.gameName) },
-            confirmButton = {
-                TextButton(enabled = !deletingNow, onClick = {
-                    deletingNow = true
-                    scope.launch {
-                        try {
-                            api.deleteReview(review.id)
-                            items = items?.filterNot { it.id == review.id }
-                            deleting = null
-                            refresh++
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (failure: Exception) {
-                            error = profileError(failure)
-                            deleting = null
-                        } finally {
-                            deletingNow = false
-                        }
-                    }
-                }) { Text("Удалить отзыв") }
-            },
-            dismissButton = {
-                TextButton(enabled = !deletingNow, onClick = { deleting = null }) { Text("Отмена") }
-            },
-        )
+        ReviewDeleteDialog(api, review.id, review.gameName, onClose = { deleting = null }) {
+            items = items?.filterNot { it.id == review.id }
+            deleting = null
+            refresh++
+        }
     }
+}
+
+@Composable
+internal fun ReviewDeleteDialog(api: ProfileApi, id: Int, gameName: String, onClose: () -> Unit, onDeleted: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var deleting by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = { if (!deleting) onClose() },
+        title = { Text("Удалить отзыв?") },
+        text = {
+            Column {
+                Text(gameName)
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !deleting, onClick = {
+                deleting = true
+                scope.launch {
+                    try {
+                        api.deleteReview(id)
+                        onDeleted()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        error = profileError(failure)
+                    } finally {
+                        deleting = false
+                    }
+                }
+            }) { Text("Удалить отзыв") }
+        },
+        dismissButton = { TextButton(enabled = !deleting, onClick = onClose) { Text("Отмена") } },
+    )
 }
 
 @Composable

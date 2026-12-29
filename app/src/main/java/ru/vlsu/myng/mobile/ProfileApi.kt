@@ -22,6 +22,7 @@ internal data class OwnReview(
     val text: String,
     val createdAt: String?,
     val hidden: Boolean,
+    val gameCover: String? = null,
 )
 
 internal data class ProfileNotification(val id: Int, val type: String?, val text: String, val createdAt: String?)
@@ -73,6 +74,9 @@ internal class ProfileApi(private val auth: AuthViewModel) {
         return List(items.length()) { items.getJSONObject(it).developerGame() }
     }
 
+    suspend fun developerCard(id: Int): Game =
+        request("$developerGamesPath/$id/card").game().copy(published = false)
+
     suspend fun developerGame(id: Int): DeveloperGameDetails {
         val result = request("$developerGamesPath/$id")
         val versions = result.getJSONArray("versions")
@@ -96,7 +100,7 @@ internal class ProfileApi(private val auth: AuthViewModel) {
 
     private fun JSONObject.developerGame() = DeveloperGame(
         getInt("id"), getString("name"), getInt("views"), getInt("launches"),
-        getDouble("rating"), getInt("reviewCount"))
+        getDouble("rating"), getInt("reviewCount"), value("base64Image"))
 
     suspend fun reviewStatus(gameId: Int): ReviewStatus {
         val result = request("$path/games/$gameId/reviews")
@@ -120,7 +124,7 @@ internal class ProfileApi(private val auth: AuthViewModel) {
             val item = items.getJSONObject(index)
             OwnReview(item.getInt("id"), item.getInt("gameId"), item.getString("gameName"),
                 item.getInt("rating"), item.value("text").orEmpty(), item.value("createdAt"),
-                item.getBoolean("hidden"))
+                item.getBoolean("hidden"), item.value("base64Image"))
         }
     }
 

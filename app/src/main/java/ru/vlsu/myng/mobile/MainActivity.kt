@@ -82,6 +82,7 @@ class MainActivity : ComponentActivity() {
                 }
                 var showDocumentation by rememberSaveable { mutableStateOf(false) }
                 var showProfile by rememberSaveable { mutableStateOf(false) }
+                var returnToProfile by rememberSaveable { mutableStateOf(false) }
                 val screens = rememberSaveableStateHolder()
                 if (showDocumentation) {
                     DocumentationScreen(documentation) { showDocumentation = false }
@@ -96,16 +97,19 @@ class MainActivity : ComponentActivity() {
                         },
                     )
                 } else if (showProfile && authState.account != null) {
-                    ProfileScreen(
-                        profileApi,
-                        onClose = { showProfile = false },
-                        onOpenCollections = { showCollections = true },
-                        onOpenGame = { id ->
-                            showProfile = false
-                            catalog.openGame(id)
-                        },
-                        onSignOut = auth::signOut,
-                    )
+                    screens.SaveableStateProvider("profile-${authState.account?.email}") {
+                        ProfileScreen(
+                            profileApi,
+                            onClose = { showProfile = false },
+                            onOpenCollections = { showCollections = true },
+                            onOpenGame = { id ->
+                                returnToProfile = true
+                                showProfile = false
+                                catalog.openGame(id, profileApi.takeIf { authState.account?.role == "dev" })
+                            },
+                            onSignOut = auth::signOut,
+                        )
+                    }
                 } else if (showProfile) {
                     AuthScreen(auth) { showProfile = false }
                 } else {
@@ -114,6 +118,11 @@ class MainActivity : ComponentActivity() {
                             state, catalog, collections, profileApi, authState.account,
                             onOpenDocumentation = { showDocumentation = true },
                             onOpenProfile = { showProfile = true },
+                            onCloseGame = {
+                                catalog.closeGame()
+                                if (returnToProfile && authState.account != null) showProfile = true
+                                returnToProfile = false
+                            },
                         )
                     }
                 }
@@ -132,12 +141,14 @@ private fun MyngScreen(
     account: MyngAccount?,
     onOpenDocumentation: () -> Unit,
     onOpenProfile: () -> Unit,
+    onCloseGame: () -> Unit,
 ) {
     val selectedId = state.selectedId
     var addingToCollection by rememberSaveable(selectedId) { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    BackHandler(enabled = selectedId != null, onBack = catalog::closeGame)
+    val ownerApi = profileApi.takeIf { account?.role == "dev" }
+    BackHandler(enabled = selectedId != null, onBack = onCloseGame)
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbar) },
@@ -147,11 +158,14 @@ private fun MyngScreen(
                 actions = {
                     if (selectedId == null) {
                         TextButton(onClick = onOpenDocumentation) { Text("Документация") }
-                        TextButton(onClick = onOpenProfile) { Text("Профиль") }
+                        TextButton(onClick = onOpenProfile) {
+                            Text(account?.username ?: "Профиль", Modifier.widthIn(max = 112.dp),
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
                 },
                 navigationIcon = {
-                    if (selectedId != null) TextButton(onClick = catalog::closeGame) { Text("‹ Каталог") }
+                    if (selectedId != null) TextButton(onClick = onCloseGame) { Text("‹ Назад") }
                 },
             )
         },
@@ -160,15 +174,15 @@ private fun MyngScreen(
             when {
                 selectedId == null -> CatalogScreen(state, catalog)
                 state.selected != null -> key(state.selected.id, account?.email) {
-                    GameScreen(state.selected, profileApi, account != null,
+                    GameScreen(state.selected, profileApi, account,
                         onAddToCollection = { addingToCollection = true },
                         onLogin = onOpenProfile,
                         onChanged = { message ->
-                            catalog.openGame(state.selected.id)
+                            catalog.openGame(state.selected.id, ownerApi)
                             scope.launch { snackbar.showSnackbar(message) }
                         })
                 }
-                state.detailError != null -> StatusPanel(state.detailError) { catalog.openGame(selectedId) }
+                state.detailError != null -> StatusPanel(state.detailError) { catalog.openGame(selectedId, ownerApi) }
                 else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
                 }
@@ -337,7 +351,7 @@ private fun Choice(label: String, value: String, options: Map<String, String>, s
 private fun GameScreen(
     game: Game,
     api: ProfileApi,
-    signedIn: Boolean,
+    account: MyngAccount?,
     onAddToCollection: () -> Unit,
     onLogin: () -> Unit,
     onChanged: (String) -> Unit,
@@ -347,8 +361,10 @@ private fun GameScreen(
     var failure by remember { mutableStateOf<String?>(null) }
     var writing by rememberSaveable { mutableStateOf(false) }
     var reporting by remember { mutableStateOf<Review?>(null) }
+    var editing by remember { mutableStateOf<Review?>(null) }
+    var deleting by remember { mutableStateOf<Review?>(null) }
     LaunchedEffect(retry) {
-        if (signedIn) {
+        if (account != null && game.published) {
             failure = null
             try {
                 status = api.reviewStatus(game.id)
@@ -374,6 +390,21 @@ private fun GameScreen(
             onChanged("Жалоба отправлена")
         }
     }
+    editing?.let { review ->
+        ReviewDialog(
+            OwnReview(review.id, game.id, game.name, review.rating, review.text, null, false),
+            onClose = { editing = null }, submit = { rating, text -> api.editReview(review.id, rating, text) },
+        ) {
+            editing = null
+            onChanged("Отзыв изменён")
+        }
+    }
+    deleting?.let { review ->
+        ReviewDeleteDialog(api, review.id, game.name, onClose = { deleting = null }) {
+            deleting = null
+            onChanged("Отзыв удалён")
+        }
+    }
     val actions = status
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -384,7 +415,11 @@ private fun GameScreen(
             Cover(game, Modifier.fillMaxWidth().aspectRatio(2f))
             Spacer(Modifier.height(12.dp))
             Text(game.name, style = MaterialTheme.typography.headlineMedium)
-            OutlinedButton(onClick = onAddToCollection) { Text("В коллекцию") }
+            if (game.published) {
+                OutlinedButton(onClick = onAddToCollection) { Text("В коллекцию") }
+            } else {
+                Text("Игра пока не опубликована")
+            }
             if (game.developer.isNotBlank()) Text("Автор: ${game.developer}")
             if (game.genre in genres && game.genre.isNotBlank()) Text(genres.getValue(game.genre))
             game.releaseDate?.let { Text("Публикация: ${it.take(10)}") }
@@ -400,10 +435,14 @@ private fun GameScreen(
                 Text(game.description)
             }
         }
+        if (account?.role == "dev" && (actions?.developer == true || !game.published)) {
+            developerControls(api, game.id, onChanged)
+        }
         item {
             Text("Последние отзывы", style = MaterialTheme.typography.titleLarge)
             when {
-                !signedIn -> TextButton(onClick = onLogin) { Text("Войти, чтобы оставить отзыв") }
+                !game.published -> Unit
+                account == null -> TextButton(onClick = onLogin) { Text("Войти, чтобы оставить отзыв") }
                 failure != null -> {
                     Text(failure.orEmpty(), color = MaterialTheme.colorScheme.error)
                     TextButton(onClick = { retry++ }) { Text("Повторить") }
@@ -419,7 +458,12 @@ private fun GameScreen(
                 Column(Modifier.padding(12.dp)) {
                     Text("${review.author} · ${review.rating}/5", fontWeight = FontWeight.SemiBold)
                     if (review.text.isNotBlank()) Text(review.text)
-                    if (actions != null && actions.ownId != review.id) {
+                    if (actions?.ownId == review.id) {
+                        Row {
+                            TextButton(onClick = { editing = review }) { Text("Редактировать") }
+                            TextButton(onClick = { deleting = review }) { Text("Удалить") }
+                        }
+                    } else if (actions != null) {
                         if (review.id in actions.reported) {
                             Text("Жалоба отправлена", style = MaterialTheme.typography.bodySmall)
                         } else {
@@ -469,10 +513,13 @@ private fun ReportDialog(review: Review, onClose: () -> Unit, submit: suspend ()
 }
 
 @Composable
-private fun Cover(game: Game, modifier: Modifier) {
-    val bitmap by produceState<Bitmap?>(initialValue = null, key1 = game.cover) {
+private fun Cover(game: Game, modifier: Modifier) = GameCover(game.name, game.cover, modifier)
+
+@Composable
+internal fun GameCover(name: String, cover: String?, modifier: Modifier) {
+    val bitmap by produceState<Bitmap?>(initialValue = null, key1 = cover) {
         value = withContext(Dispatchers.Default) {
-            val encoded = game.cover ?: return@withContext null
+            val encoded = cover ?: return@withContext null
             try {
                 val bytes = Base64.decode(encoded.substringAfter(','), Base64.DEFAULT)
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -491,10 +538,10 @@ private fun Cover(game: Game, modifier: Modifier) {
         contentAlignment = Alignment.Center) {
         val image = bitmap
         if (image != null) {
-            Image(image.asImageBitmap(), contentDescription = "Обложка игры ${game.name}",
+            Image(image.asImageBitmap(), contentDescription = "Обложка игры $name",
                 modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
         } else {
-            Text(game.name.take(1), style = MaterialTheme.typography.headlineLarge,
+            Text(name.take(1), style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.primary)
         }
     }

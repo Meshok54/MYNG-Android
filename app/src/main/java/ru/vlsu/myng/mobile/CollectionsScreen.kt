@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -140,6 +141,7 @@ internal fun CollectionsScreen(
                     items(shown.games, key = CollectionGame::id) { game ->
                         Card(Modifier.fillMaxWidth()) {
                             Row(Modifier.fillMaxWidth().padding(8.dp)) {
+                                GameCover(game.name, game.cover, Modifier.size(56.dp, 44.dp))
                                 TextButton(onClick = { onOpenGame(game.id) },
                                     enabled = !loading && !changing, modifier = Modifier.weight(1f)) {
                                     Text(game.name)

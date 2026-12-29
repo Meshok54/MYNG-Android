@@ -27,6 +27,7 @@ data class Game(
     val launches: Int,
     val releaseDate: String?,
     val reviews: List<Review>,
+    val published: Boolean = true,
 )
 
 data class Review(val id: Int, val author: String, val rating: Int, val text: String)
@@ -59,7 +60,7 @@ class GameApi(baseUrl: String = BuildConfig.API_URL) {
     suspend fun game(id: Int): Game = api.request("api/v1/games/$id").game()
 }
 
-private fun JSONObject.game(): Game {
+internal fun JSONObject.game(): Game {
     val tagArray = optJSONArray("tags")
     return Game(
         id = getInt("id"),

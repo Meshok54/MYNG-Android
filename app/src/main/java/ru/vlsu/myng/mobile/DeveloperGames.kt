@@ -2,6 +2,7 @@ package ru.vlsu.myng.mobile
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -12,6 +13,7 @@ import kotlinx.coroutines.launch
 
 internal data class DeveloperGame(
     val id: Int, val name: String, val views: Int, val launches: Int, val rating: Double, val reviewCount: Int,
+    val cover: String?,
 )
 
 internal data class DeveloperGameVersion(val id: Int, val name: String, val date: String?, val approved: Boolean?)
@@ -20,72 +22,70 @@ internal data class DeveloperGameDetails(
 )
 
 @Composable
-internal fun DeveloperGames(api: ProfileApi, selectedId: Int?, onSelect: (Int) -> Unit) {
+internal fun DeveloperGames(api: ProfileApi, onSelect: (Int) -> Unit) {
     var games by remember { mutableStateOf<List<DeveloperGame>?>(null) }
-    var details by remember(selectedId) { mutableStateOf<DeveloperGameDetails?>(null) }
-    var error by remember(selectedId) { mutableStateOf<String?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
     var refresh by remember { mutableIntStateOf(0) }
-
-    LaunchedEffect(selectedId, refresh) {
+    LaunchedEffect(refresh) {
         error = null
         try {
-            if (selectedId == null) games = api.developerGames()
-            else details = api.developerGame(selectedId)
+            games = api.developerGames()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
             error = profileError(failure)
         }
     }
-
-    val game = details
-    if (selectedId != null && game != null) {
-        DeveloperGameContent(api, game, error) { refresh++ }
-        return
-    }
-
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         error?.let { message -> item { DeveloperGameError(message) { refresh++ } } }
-        if (selectedId == null) {
-            val current = games
-            if (current == null && error == null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-            if (current?.isEmpty() == true) item { Text("У вас пока нет игр") }
-            items(current.orEmpty(), key = DeveloperGame::id) { item ->
-                OutlinedButton(onClick = { onSelect(item.id) }, modifier = Modifier.fillMaxWidth()) {
-                    Text(item.name)
+        if (games == null && error == null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        if (games?.isEmpty() == true) item { Text("У вас пока нет игр") }
+        items(games.orEmpty(), key = DeveloperGame::id) { game ->
+            OutlinedCard(onClick = { onSelect(game.id) }, modifier = Modifier.fillMaxWidth()) {
+                Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    GameCover(game.name, game.cover, Modifier.size(72.dp, 52.dp))
+                    Text(game.name)
                 }
             }
-        } else if (error == null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        }
     }
 }
 
-@Composable
-private fun DeveloperGameContent(
+internal fun LazyListScope.developerControls(
     api: ProfileApi,
-    details: DeveloperGameDetails,
-    error: String?,
-    onChange: () -> Unit,
+    gameId: Int,
+    onChange: (String) -> Unit,
 ) {
-    val game = details.game
+    item(key = "developer-controls") { DeveloperGameControls(api, gameId, onChange) }
+}
+
+@Composable
+private fun DeveloperGameControls(api: ProfileApi, gameId: Int, onChange: (String) -> Unit) {
+    var details by remember { mutableStateOf<DeveloperGameDetails?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var refresh by remember { mutableIntStateOf(0) }
+    LaunchedEffect(gameId, refresh) {
+        error = null
+        try {
+            details = api.developerGame(gameId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            error = profileError(failure)
+        }
+    }
+    error?.let { DeveloperGameError(it) { refresh++ } }
+    val current = details ?: return
+    val game = current.game
     var editing by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<DeveloperGameVersion?>(null) }
-    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        error?.let { message -> item { DeveloperGameError(message, onChange) } }
-        item {
-            Text(game.name, style = MaterialTheme.typography.headlineSmall)
-            if (details.description.isNotBlank()) Text(details.description)
-            TextButton(onClick = { editing = true }) { Text("Изменить название и описание") }
-        }
-        item {
-            Text("Статистика", style = MaterialTheme.typography.titleLarge)
-            Text("Просмотры: ${game.views}")
-            Text("Запуски: ${game.launches}")
-            Text("Рейтинг: ${if (game.reviewCount == 0) "Нет оценок" else "%.1f".format(game.rating) + "/5"}")
-            Text("Отзывы: ${game.reviewCount}")
-        }
-        item { Text("Версии", style = MaterialTheme.typography.titleLarge) }
-        if (details.versions.isEmpty()) item { Text("У игры пока нет версий") }
-        items(details.versions, key = DeveloperGameVersion::id) { version ->
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Управление игрой", style = MaterialTheme.typography.titleLarge)
+        TextButton(onClick = { editing = true }) { Text("Изменить название и описание") }
+        Text("Версии", style = MaterialTheme.typography.titleMedium)
+        if (current.versions.isEmpty()) Text("У игры пока нет версий")
+        current.versions.forEach { version ->
             OutlinedCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp)) {
                     Text(version.name, style = MaterialTheme.typography.titleMedium)
@@ -102,11 +102,11 @@ private fun DeveloperGameContent(
     }
     if (editing) {
         var name by remember { mutableStateOf(game.name) }
-        var description by remember { mutableStateOf(details.description) }
+        var description by remember { mutableStateOf(current.description) }
         DeveloperGameAction("Редактирование игры", "Сохранить",
             enabled = name.trim().length in 3..100 && description.trim().length in 10..2000,
             onClose = { editing = false },
-            submit = { api.editDeveloperGame(game.id, name, description); onChange() },
+            submit = { api.editDeveloperGame(game.id, name, description); onChange("Изменения сохранены") },
         ) { busy ->
             OutlinedTextField(name, { name = it }, label = { Text("Название") }, singleLine = true, enabled = !busy)
             OutlinedTextField(description, { description = it }, label = { Text("Описание") },
@@ -115,10 +115,10 @@ private fun DeveloperGameContent(
     }
     deleting?.let { version ->
         DeveloperGameAction("Удалить версию?", "Удалить", enabled = true, onClose = { deleting = null },
-            submit = { api.deleteDeveloperVersion(game.id, version.id); onChange() },
+            submit = { api.deleteDeveloperVersion(game.id, version.id); onChange("Версия удалена") },
         ) {
             Text("Версия «${version.name}» и её файлы будут удалены.")
-            if (version.approved == true && details.versions.count { it.approved == true } == 1) {
+            if (version.approved == true && current.versions.count { it.approved == true } == 1) {
                 Text("После удаления последней одобренной версии игра исчезнет из публичного каталога.")
             }
         }
