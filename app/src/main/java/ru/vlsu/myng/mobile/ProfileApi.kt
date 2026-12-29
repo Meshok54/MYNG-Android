@@ -136,6 +136,30 @@ internal class ProfileApi(private val auth: AuthViewModel) {
         request("$path/reviews/$id", "DELETE")
     }
 
+    suspend fun moderationQueue(page: Int): ModerationPage {
+        val result = request("$path/moderation/queue?page=$page")
+        val items = result.getJSONArray("items")
+        return ModerationPage(List(items.length()) { items.getJSONObject(it).moderationItem() },
+            result.getBoolean("hasNext"))
+    }
+
+    suspend fun moderationDetail(id: Int): ModerationEntry =
+        request("$path/moderation/queue/$id").moderationItem()
+
+    suspend fun decideApplication(id: Int, approved: Boolean, reason: String) {
+        request("$path/moderation/queue/$id/decision", "POST",
+            JSONObject().put("approved", approved).put("reason", reason))
+    }
+
+    private fun JSONObject.moderationItem() = ModerationEntry(
+        getInt("moderationVerdictId"), getInt("id"), getString("type"), value("username"),
+        value("githubLogin"), value("description"), value("createdAt")?.take(10),
+        value("repoUrl"), value("commitHash"), value("changelog"), value("reviewText"),
+        if (isNull("rating")) null else getInt("rating"),
+        if (isNull("reportCount")) null else getInt("reportCount"),
+        if (isNull("approved")) null else getBoolean("approved"), value("reason"),
+    )
+
     suspend fun notifications(): List<ProfileNotification> {
         val items = request("$path/notifications").getJSONArray("items")
         return List(items.length()) { index ->

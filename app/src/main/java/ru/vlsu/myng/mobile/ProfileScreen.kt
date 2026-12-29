@@ -62,6 +62,7 @@ import kotlinx.coroutines.withContext
 private enum class ProfilePage(val title: String) {
     Home("Профиль"), Edit("Редактирование профиля"), Reviews("Мои отзывы"), News("Уведомления"),
     DeveloperGames("Мои игры"),
+    Moderation("Очередь модерации"),
     DeveloperApplication("Заявка на роль разработчика"),
 }
 
@@ -92,7 +93,14 @@ internal fun ProfileScreen(
             loading = false
         }
     }
-    val back = { if (page == ProfilePage.Home) onClose() else page = ProfilePage.Home }
+    var selectedModeration by rememberSaveable { mutableStateOf<Int?>(null) }
+    val back = {
+        when {
+            selectedModeration != null -> selectedModeration = null
+            page == ProfilePage.Home -> onClose()
+            else -> page = ProfilePage.Home
+        }
+    }
     BackHandler(onBack = back)
     val profile = details
     Scaffold(topBar = {
@@ -140,6 +148,10 @@ internal fun ProfileScreen(
                     OutlinedButton(onClick = { page = ProfilePage.News }, modifier = Modifier.fillMaxWidth()) {
                         Text("Уведомления")
                     }
+                    if (profile?.role == "mod" || profile?.role == "admin") {
+                        OutlinedButton(onClick = { page = ProfilePage.Moderation },
+                            modifier = Modifier.fillMaxWidth()) { Text("Очередь модерации") }
+                    }
                     if (profile?.role == "dev") {
                         OutlinedButton(onClick = { page = ProfilePage.DeveloperGames },
                             modifier = Modifier.fillMaxWidth()) { Text("Мои игры") }
@@ -155,6 +167,9 @@ internal fun ProfileScreen(
                 ProfilePage.Edit -> if (profile != null) EditProfile(api, profile) {
                     details = it
                     page = ProfilePage.Home
+                }
+                ProfilePage.Moderation -> if (profile?.role == "mod" || profile?.role == "admin") {
+                    ModerationScreen(api, selectedModeration) { selectedModeration = it }
                 }
                 ProfilePage.Reviews -> ReviewsPanel(api, onOpenGame)
                 ProfilePage.News -> NotificationsPanel(api)
