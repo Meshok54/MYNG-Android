@@ -32,6 +32,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -40,7 +41,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import java.util.Locale
 
 private val colors = darkColorScheme(
     primary = Color(0xFFB4F38F),
@@ -175,8 +175,16 @@ private fun MyngScreen(
                     if (selectedId == null) {
                         TextButton(onClick = onOpenDocumentation) { Text("Документация") }
                         TextButton(onClick = onOpenProfile) {
-                            Text(account?.username ?: "Профиль", Modifier.widthIn(max = 112.dp),
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (account == null) {
+                                Text("Войти или\nзарегистрироваться", textAlign = TextAlign.Center)
+                            } else {
+                                Row(verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    RoleIcon(account.role, roleTitle(account.role))
+                                    Text(account.username, Modifier.widthIn(max = 96.dp),
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
                         }
                     }
                 },
@@ -300,11 +308,10 @@ private fun GameCard(game: Game, open: () -> Unit) {
             Column(Modifier.weight(1f)) {
                 Text(game.name, style = MaterialTheme.typography.titleLarge, maxLines = 2,
                     overflow = TextOverflow.Ellipsis)
-                val attribution = listOf(game.developer, genres[game.genre].orEmpty()).filter(String::isNotBlank)
-                if (attribution.isNotEmpty()) Text(attribution.joinToString(" · "), maxLines = 1,
-                    overflow = TextOverflow.Ellipsis)
-                Text(ratingLabel(game), color = MaterialTheme.colorScheme.primary,
-                    style = MaterialTheme.typography.labelLarge)
+                if (game.developer.isNotBlank()) Text(game.developer, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                GameGenre(game.genre)
+                RatingStars(game.rating, game.reviewsCount)
+                GameCounters(game.views, game.launches)
             }
         }
     }
@@ -560,10 +567,10 @@ private fun GameScreen(
                 Text("Игра пока не опубликована")
             }
             if (game.developer.isNotBlank()) Text("Автор: ${game.developer}")
-            if (game.genre in genres && game.genre.isNotBlank()) Text(genres.getValue(game.genre))
+            GameGenre(game.genre)
             game.releaseDate?.let { Text("Публикация: ${it.take(10)}") }
-            Text(ratingLabel(game), color = MaterialTheme.colorScheme.primary)
-            Text("Просмотры: ${game.views} · Запуски: ${game.launches}")
+            RatingStars(game.rating, game.reviewsCount)
+            GameCounters(game.views, game.launches)
             if (game.tags.isNotEmpty()) {
                 Spacer(Modifier.height(8.dp))
                 Text(game.tags.joinToString(" · "), color = MaterialTheme.colorScheme.primary)
@@ -595,7 +602,13 @@ private fun GameScreen(
         items(game.reviews) { review ->
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp)) {
-                    Text("${review.author} · ${review.rating}/5", fontWeight = FontWeight.SemiBold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        ProfileAvatar(review.author, review.avatar, null, Modifier.size(36.dp))
+                        Column {
+                            Text(review.author, fontWeight = FontWeight.SemiBold)
+                            RatingStars(review.rating.toDouble())
+                        }
+                    }
                     if (review.text.isNotBlank()) Text(review.text)
                     if (actions?.ownId == review.id) {
                         Row {
@@ -694,6 +707,13 @@ private fun StatusPanel(text: String, retry: (() -> Unit)? = null) {
     }
 }
 
-private fun ratingLabel(game: Game): String =
-    if (game.reviewsCount == 0) "Нет оценок"
-    else "${String.format(Locale.getDefault(), "%.1f", game.rating)}/5 · ${game.reviewsCount} отз."
+@Composable
+private fun GameGenre(genre: String) {
+    if (genre.isBlank()) return
+    val title = genres[genre] ?: return
+    val icon = genreIcons[genre] ?: return
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(painterResource(icon), null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+        Text(title, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}

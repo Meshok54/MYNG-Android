@@ -30,7 +30,7 @@ data class Game(
     val published: Boolean = true,
 )
 
-data class Review(val id: Int, val author: String, val rating: Int, val text: String)
+data class Review(val id: Int, val author: String, val rating: Int, val text: String, val avatar: String?)
 data class GamePage(val items: List<Game>, val page: Int, val totalPages: Int, val total: Long)
 
 class GameApi(baseUrl: String = BuildConfig.API_URL) {
@@ -92,6 +92,7 @@ internal fun JSONObject.game(): Game {
                 it.stringOrNull("authorUsername") ?: "Пользователь",
                 it.optInt("rating"),
                 it.stringOrNull("text").orEmpty(),
+                it.stringOrNull("authorAvatar"),
             )
         }.orEmpty(),
     )

@@ -27,7 +27,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -119,7 +118,11 @@ internal fun ProfileScreen(
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(profile.username, style = MaterialTheme.typography.headlineSmall)
                                 Text(profile.email, style = MaterialTheme.typography.bodyMedium)
-                                Text(roleTitle(profile.role), color = MaterialTheme.colorScheme.primary)
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    RoleIcon(profile.role)
+                                    Text(roleTitle(profile.role), color = MaterialTheme.colorScheme.primary)
+                                }
                             }
                         }
                         Text("О себе", style = MaterialTheme.typography.titleMedium)
@@ -367,7 +370,10 @@ private fun ReviewsPanel(api: ProfileApi, onOpenGame: (Int) -> Unit) {
                         GameCover(review.gameName, review.gameCover, Modifier.size(48.dp, 40.dp))
                         TextButton(onClick = { onOpenGame(review.gameId) }) { Text(review.gameName) }
                     }
-                    Text(review.rating.toString() + "/5" + (review.createdAt?.let { "  ·  " + it.take(10) } ?: ""))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        RatingStars(review.rating.toDouble())
+                        review.createdAt?.let { Text(it.take(10), style = MaterialTheme.typography.bodySmall) }
+                    }
                     Text(review.text)
                     if (review.hidden) Text("Скрыт модерацией", color = MaterialTheme.colorScheme.error)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -452,12 +458,7 @@ internal fun ReviewDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Оценка")
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    (1..5).forEach { value ->
-                        FilterChip(selected = rating == value, onClick = { rating = value },
-                            label = { Text(value.toString()) }, enabled = !saving)
-                    }
-                }
+                StarPicker(rating, enabled = !saving) { rating = it }
                 OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), minLines = 3,
                     label = { Text("Текст отзыва") }, supportingText = { Text("От 10 символов") }, enabled = !saving)
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -534,14 +535,14 @@ private fun ProfileProblem(message: String, retry: () -> Unit) {
 }
 
 @Composable
-private fun ProfileAvatar(username: String, encoded: String?, local: ByteArray?) {
+internal fun ProfileAvatar(username: String, encoded: String?, local: ByteArray?, modifier: Modifier = Modifier.size(84.dp)) {
     val image by produceState<Bitmap?>(null, encoded, local) {
         value = withContext(Dispatchers.Default) {
-            val bytes = local ?: encoded?.let { runCatching { Base64.decode(it, Base64.DEFAULT) }.getOrNull() }
+            val bytes = local ?: encoded?.let { runCatching { Base64.decode(it.substringAfter(','), Base64.DEFAULT) }.getOrNull() }
             bytes?.let(::decodeAvatar)
         }
     }
-    Box(Modifier.size(84.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant),
+    Box(modifier.clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant),
         contentAlignment = Alignment.Center) {
         val picture = image
         if (picture == null) {
@@ -566,7 +567,7 @@ internal fun profileError(error: Exception): String = when (error) {
     else -> "Не удалось выполнить запрос. Проверьте подключение к MYNG."
 }
 
-private fun roleTitle(role: String): String = when (role) {
+internal fun roleTitle(role: String): String = when (role) {
     "user" -> "Пользователь"
     "dev" -> "Разработчик"
     "mod" -> "Модератор"

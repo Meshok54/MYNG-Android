@@ -45,7 +45,11 @@ internal fun DeveloperGames(api: ProfileApi, onSelect: (Int) -> Unit) {
                 Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                     GameCover(game.name, game.cover, Modifier.size(72.dp, 52.dp))
-                    Text(game.name)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(game.name, style = MaterialTheme.typography.titleMedium)
+                        RatingStars(game.rating, game.reviewCount)
+                        GameCounters(game.views, game.launches)
+                    }
                 }
             }
         }

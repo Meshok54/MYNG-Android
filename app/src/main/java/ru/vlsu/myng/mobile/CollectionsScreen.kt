@@ -2,6 +2,11 @@ package ru.vlsu.myng.mobile
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
@@ -128,7 +133,10 @@ internal fun CollectionsScreen(
                     items(collections, key = CollectionSummary::id) { collection ->
                         Card(onClick = { selectedId = collection.id }, enabled = !loading && !changing,
                             modifier = Modifier.fillMaxWidth()) {
-                            Text(collection.name, Modifier.padding(16.dp), style = MaterialTheme.typography.titleMedium)
+                            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(collection.name, style = MaterialTheme.typography.titleMedium)
+                                CollectionCovers(collection.preview)
+                            }
                         }
                     }
                 }
@@ -175,6 +183,20 @@ internal fun CollectionsScreen(
             },
             dismissButton = { TextButton(onClick = { confirmingDelete = false }) { Text("Отмена") } },
         )
+    }
+}
+
+@Composable
+private fun CollectionCovers(games: List<CollectionGame>) {
+    BoxWithConstraints(Modifier.fillMaxWidth().height(46.dp)) {
+        val width = minOf(56.dp, maxWidth)
+        val step = if (games.size > 1) minOf(46.dp, (maxWidth - width) / (games.size - 1)) else 0.dp
+        games.forEachIndexed { index, game ->
+            val shape = MaterialTheme.shapes.small
+            GameCover(game.name, game.cover,
+                Modifier.offset(x = step * index).size(width, 46.dp).clip(shape)
+                    .border(1.dp, MaterialTheme.colorScheme.surface, shape))
+        }
     }
 }
 
