@@ -1,11 +1,14 @@
 package ru.vlsu.myng.mobile
 
+import android.Manifest
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Bundle
 import android.util.Base64
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
@@ -35,7 +38,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -92,6 +97,24 @@ class MainActivity : ComponentActivity() {
                 val authState by auth.state.collectAsStateWithLifecycle()
                 val collections = remember { CollectionsApi(auth) }
                 val profileApi = remember { ProfileApi(auth) }
+                val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+                val email = authState.account?.email
+                LaunchedEffect(email, authState.loading && email == null) {
+                    if (email == null) {
+                        if (!authState.loading) ForegroundNotifications.clear(this@MainActivity)
+                        return@LaunchedEffect
+                    }
+                    val context = this@MainActivity
+                    if (ForegroundNotifications.shouldRequestPermission(context)) {
+                        permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                    val seen = NotificationHistory()
+                    lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                        if (ForegroundNotifications.canPost(context)) {
+                            ForegroundNotifications.watch(context, profileApi, seen)
+                        }
+                    }
+                }
                 var showCollections by rememberSaveable { mutableStateOf(false) }
                 LaunchedEffect(authState.account, authState.loading) {
                     if (authState.account == null && !authState.loading) showCollections = false
