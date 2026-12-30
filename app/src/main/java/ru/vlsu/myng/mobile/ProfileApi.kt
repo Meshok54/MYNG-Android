@@ -1,5 +1,6 @@
 package ru.vlsu.myng.mobile
 
+import android.net.Uri
 import java.io.ByteArrayOutputStream
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
@@ -134,6 +135,37 @@ internal class ProfileApi(private val auth: AuthViewModel) {
 
     suspend fun deleteReview(id: Int) {
         request("$path/reviews/$id", "DELETE")
+    }
+
+    private val adminUsersPath get() = "$path/admin/users"
+
+    suspend fun adminUsers(page: Int, search: String, role: String, status: String): AdminUserPage {
+        val uri = Uri.Builder().path(adminUsersPath).appendQueryParameter("page", page.toString())
+        if (search.isNotBlank()) uri.appendQueryParameter("search", search)
+        if (role.isNotEmpty()) uri.appendQueryParameter("role", role)
+        if (status.isNotEmpty()) uri.appendQueryParameter("status", status)
+        val result = request(uri.toString())
+        val items = result.getJSONArray("items")
+        return AdminUserPage(List(items.length()) { items.getJSONObject(it).adminUser() }, result.getBoolean("hasNext"))
+    }
+
+    suspend fun adminUser(id: Int): AdminUser = request("$adminUsersPath/$id").adminUser()
+
+    private fun JSONObject.adminUser() = AdminUser(getInt("id"), getString("username"), getString("email"),
+        getString("role"), getBoolean("banned"), getBoolean("self"))
+
+    suspend fun banUser(id: Int, reason: String, hours: Int?) {
+        request("$adminUsersPath/$id/ban", "POST", JSONObject().put("reason", reason).put("durationHours", hours))
+    }
+
+    suspend fun unbanUser(id: Int) { request("$adminUsersPath/$id/unban", "POST") }
+
+    suspend fun warnUser(id: Int, reason: String) {
+        request("$adminUsersPath/$id/warning", "POST", JSONObject().put("reason", reason))
+    }
+
+    suspend fun changeUserRole(id: Int, role: String) {
+        request("$adminUsersPath/$id/role", "PUT", JSONObject().put("role", role))
     }
 
     suspend fun moderationQueue(page: Int): ModerationPage {
